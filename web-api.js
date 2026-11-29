@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.4.2';
+const VERSION = '1.5.0';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -84,6 +84,7 @@ function pick(opts) {
   });
 }
 function download(name, blob) {
+  if (window.I18N) name = window.I18N.L(name).replace(/\s+/g, '-');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click();
@@ -158,7 +159,7 @@ async function runSheets() {
   let result;
   try {
     const payload = { token: s.token, sheets: Sh.syncSheets(db) };
-    if (s.sheets.public && db.book !== 'client' && window.PublicPage) { payload.page = window.PublicPage.render(db); payload.pageTitle = `${db.settings.artistName || '繪師'} 的委託排單`; }
+    if (s.sheets.public && db.book !== 'client' && window.PublicPage) { payload.page = window.PublicPage.render(db); payload.pageTitle = window.I18N.L(`${db.settings.artistName || '繪師'} 的委託排單`).replace(' ’s', '’s'); }
     const j = await postScript(s.url, payload);
     if (!j.ok) throw new Error(j.error || '同步失敗');
     db.meta.lastSync = new Date().toISOString(); db.meta.lastSyncError = null;
@@ -261,6 +262,7 @@ window.api = {
   minimizeWidget: async () => true,
   setOnTop: async (on) => !!on,
   setAutostart: async (on) => !!on,
+  setLang: async (l) => l,
   info: async () => { await ready; return { version: VERSION, dataDir: '（這支手機的瀏覽器）', platform: 'web', portable: false, hasBuiltinUpdateUrl: false, web: true, webUrl: location.origin + location.pathname.replace(/index\.html$/, '') }; },
   checkUpdate: async () => ({ ok: true, newer: false, current: VERSION }),
   setPrivacy: async (on) => { for (const b of M.BOOKS) { st.dbs[b].settings.privacyMode = !!on; await saveDb(st.dbs[b]); } return !!on; },
@@ -298,7 +300,7 @@ window.api = {
     cur().settings.sync.token = Array.from(a).map((x) => x.toString(16).padStart(2, '0')).join('');
     await saveDb(cur()); return cur().settings.sync.token;
   },
-  syncPreview: async () => Sh.publicSheet(cur()),
+  syncPreview: async () => Sh.localize(Sh.publicSheet(cur())),
   syncScript: async () => { const t = await (await fetch('gas/Code.gs')).text(); return t.replace('__TOKEN__', cur().settings.sync.token || ''); },
 
   exportXlsx: async () => {
@@ -311,7 +313,7 @@ window.api = {
       const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = sh.header.map(() => ({ wch: 14 }));
       XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
     }
-    XLSX.writeFile(wb, `委託紀錄-${M.today()}.xlsx`);
+    XLSX.writeFile(wb, (window.I18N ? window.I18N.L('委託紀錄-') : '委託紀錄-') + `${M.today()}.xlsx`);
     return { ok: true };
   },
   exportCsv: async () => {

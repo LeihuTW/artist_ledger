@@ -94,9 +94,12 @@ function defaultSettings(book) {
   };
 }
 
+// 會同步、會蓋時間戳記的資料種類
+const RECORDS = ['clients', 'commissions', 'events'];
+
 function emptyDb(book) {
   book = BOOKS.includes(book) ? book : 'artist';
-  return { version: 1, book, settings: defaultSettings(book), settingsTs: 0, clients: [], commissions: [], deleted: {}, meta: { notified: {}, lastSync: null, lastSyncError: null, lastBackup: null, lastBackupError: null, seq: {} } };
+  return { version: 1, book, settings: defaultSettings(book), settingsTs: 0, clients: [], commissions: [], events: [], deleted: {}, meta: { notified: {}, lastSync: null, lastSyncError: null, lastBackup: null, lastBackupError: null, seq: {} } };
 }
 
 // 舊檔或手動修改過的資料補齊欄位
@@ -134,6 +137,7 @@ function normalizeDb(db, bookHint) {
     deleted: db.deleted && typeof db.deleted === 'object' ? db.deleted : {},
     clients: Array.isArray(db.clients) ? db.clients.map(normClient) : [],
     commissions: Array.isArray(db.commissions) ? db.commissions.map((c) => normCommission(c, s)) : [],
+    events: Array.isArray(db.events) ? db.events.map(normEvent) : [],
     meta: Object.assign(base.meta, db.meta || {})
   };
   if (!out.meta.notified || typeof out.meta.notified !== 'object') out.meta.notified = {};
@@ -154,6 +158,26 @@ function normClient(c) {
     queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: ''
   }, c, {
     tags: arr(c.tags), socials: arr(c.socials), contacts: arr(c.contacts), refs: arr(c.refs), refItems: arr(c.refItems), logs: arr(c.logs), payMethods: arr(c.payMethods)
+  });
+}
+
+// 排程記事：kind 'note' 單純記事／'event' 場次活動（同人展、市集、聯展、投稿…）
+const EVENT_FORMAT_KEYS = ['size', 'dpi', 'bleed', 'color', 'fileType'];
+function normEvent(e) {
+  e = e || {};
+  const str = (v) => (v == null ? '' : String(v));
+  return Object.assign({
+    id: '', kind: 'note', title: '', date: '', endDate: '', time: '', notes: '', remind: false, done: false,
+    // 場次活動
+    place: '', booth: '', submitBy: '', submitted: false,
+    vendor: { name: '', contact: '', url: '' },
+    format: { size: '', dpi: '', bleed: '', color: '', fileType: '', other: '' },
+    commissionIds: [], createdAt: today()
+  }, e, {
+    kind: e.kind === 'event' ? 'event' : 'note',
+    vendor: Object.assign({ name: '', contact: '', url: '' }, e.vendor || {}),
+    format: Object.assign({ size: '', dpi: '', bleed: '', color: '', fileType: '', other: '' }, e.format || {}),
+    commissionIds: Array.isArray(e.commissionIds) ? e.commissionIds.map(str) : []
   });
 }
 
@@ -278,6 +302,49 @@ function dueReminders(db, now) {
   return out;
 }
 
+// 排程提醒：活動的送稿截止日（照提醒天數）、活動前一天、記事當天（有勾提醒的）
+function dueEventReminders(db, now) {
+  const out = [];
+  const days = (db.settings.reminderDays || []).map(Number).filter((x) => x >= 0);
+  for (const e of db.events || []) {
+    if (e.done) continue;
+    if (e.kind === 'event' && e.submitBy && !e.submitted) {
+      const left = daysLeft(e.submitBy, now);
+      if (left !== null) {
+        const hit = left < 0 ? ['overdue'] : days.filter((d) => left <= d);
+        if (hit.length) {
+          const d = left < 0 ? 'overdue' : Math.min(...hit);
+          const key = `ev|${e.id}|${e.submitBy}|${d}`;
+          if (!db.meta.notified[key]) out.push({ key, e, left, kind: 'submit' });
+        }
+      }
+    }
+    if (e.kind === 'event' && e.date) {
+      const left = daysLeft(e.date, now);
+      const key = `ev|${e.id}|${e.date}|start`;
+      if (left !== null && left >= 0 && left <= 1 && !db.meta.notified[key]) out.push({ key, e, left, kind: 'start' });
+    }
+    if (e.kind === 'note' && e.remind && e.date) {
+      const left = daysLeft(e.date, now);
+      const key = `nt|${e.id}|${e.date}`;
+      if (left !== null && left <= 0 && left > -3 && !db.meta.notified[key]) out.push({ key, e, left, kind: 'note' });
+    }
+  }
+  return out;
+}
+// 即將到來的活動與送稿截止（總覽用）
+function upcomingEvents(db, now) {
+  const lim = Number(db.settings.upcomingDays) || 15;
+  const out = [];
+  for (const e of db.events || []) {
+    if (e.done) continue;
+    if (e.kind === 'event' && e.submitBy && !e.submitted) { const l = daysLeft(e.submitBy, now); if (l !== null && l <= lim) out.push({ e, left: l, what: 'submit', date: e.submitBy }); }
+    const l2 = daysLeft(e.date, now);
+    if (e.date && l2 !== null && l2 >= 0 && l2 <= lim) out.push({ e, left: l2, what: e.kind === 'event' ? 'start' : 'note', date: e.date });
+  }
+  return out.sort((a, b) => a.left - b.left);
+}
+
 // 交付後尾款沒收齊的提醒（每隔 unpaidRemindDays 天提醒一次）
 function dueUnpaidReminders(db, now) {
   const n = Number(db.settings.unpaidRemindDays) || 0;
@@ -354,12 +421,12 @@ function stampChanges(prev, next, now) {
   const t = now || Date.now();
   if (!prev) {
     // 舊資料第一次載入：補上時間戳記；設定維持 0，新裝置的預設值才不會蓋掉雲端的設定
-    for (const k of ['clients', 'commissions']) for (const r of next[k]) if (!r.ts) r.ts = t;
+    for (const k of RECORDS) for (const r of (next[k] || [])) if (!r.ts) r.ts = t;
     return next;
   }
-  for (const k of ['clients', 'commissions']) {
-    const old = new Map(prev[k].map((r) => [r.id, r]));
-    for (const r of next[k]) {
+  for (const k of RECORDS) {
+    const old = new Map((prev[k] || []).map((r) => [r.id, r]));
+    for (const r of (next[k] || [])) {
       const o = old.get(r.id);
       if (!o) { r.ts = t; continue; }
       const a = Object.assign({}, o, { ts: 0 }), b = Object.assign({}, r, { ts: 0 });
@@ -377,7 +444,7 @@ const DEVICE_SETTINGS = ['backupFolders', 'autostart', 'widgetOnTop', 'closeToTr
 function syncPayload(db) {
   const settings = Object.assign({}, db.settings);
   for (const k of DEVICE_SETTINGS) delete settings[k];
-  return { book: db.book, settings, settingsTs: db.settingsTs, clients: db.clients, commissions: db.commissions, deleted: db.deleted, seq: db.meta.seq || {} };
+  return { book: db.book, settings, settingsTs: db.settingsTs, clients: db.clients, commissions: db.commissions, events: db.events || [], deleted: db.deleted, seq: db.meta.seq || {} };
 }
 
 // 合併兩邊的資料：同一筆取比較新的；被刪除且刪除時間比較新的就不留
@@ -386,7 +453,8 @@ function mergeDbs(local, remote) {
   if (!remote) return out;
   const deleted = Object.assign({}, out.deleted);
   for (const [id, t] of Object.entries(remote.deleted || {})) deleted[id] = Math.max(deleted[id] || 0, Number(t) || 0);
-  for (const k of ['clients', 'commissions']) {
+  for (const k of RECORDS) {
+    out[k] = out[k] || [];
     const map = new Map();
     for (const r of out[k]) map.set(r.id, r);
     for (const r of (remote[k] || [])) {
@@ -408,9 +476,9 @@ function mergeDbs(local, remote) {
 
 const API = {
   BOOKS, CLIENT_STAGES, CLIENT_TERMS, swapTerms, stampChanges, syncPayload, mergeDbs, DEVICE_SETTINGS,
-  DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
+  DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
   stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, countedRevisions, progressPct,
-  clientName, upcoming, stats, dueReminders, dueUnpaidReminders, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs
+  clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Model = API;
 })();

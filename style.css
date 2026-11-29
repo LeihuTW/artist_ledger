@@ -303,3 +303,36 @@ html[data-theme="dark"] img{filter:none}
 .qrvideo{width:100%;max-height:60vh;border-radius:10px;background:#000;object-fit:cover}
 
 .keywarn{font-size:12.5px;color:var(--warn,#B4501A);font-weight:500;margin-top:2px}
+
+/* 排程：活動、送稿截止、記事 */
+.chip.ev{background:#E4ECF7;color:#2D4F7C}
+.chip.sb{background:#F6E3EC;color:#8A2D55}
+.chip.nt{background:var(--soft);color:var(--ink2);border:1px dashed var(--line3)}
+.chip.done{opacity:.5;text-decoration:line-through}
+html[data-theme="dark"] .chip.ev{background:#253449;color:#B8CCE8}
+html[data-theme="dark"] .chip.sb{background:#43283A;color:#EDB8CF}
+.cal .d{position:relative}
+.cal .dadd{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;border:0;background:transparent;color:var(--mute);opacity:0;cursor:pointer;font-size:14px;line-height:22px;padding:0}
+.cal .d:hover .dadd,.cal .dadd:focus{opacity:1;background:var(--hover)}
+@media (hover:none){.cal .dadd{display:none}}
+.evrow{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.evrow.done{opacity:.55}
+.evmain{flex:1;min-width:220px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:0;background:none;text-align:left;cursor:pointer;padding:2px 0;font:inherit;color:inherit}
+.evtitle{font-weight:600}
+.evtag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:var(--soft);color:var(--ink2);font-weight:500}
+.evtag.event{background:#E4ECF7;color:#2D4F7C}
+html[data-theme="dark"] .evtag.event{background:#253449;color:#B8CCE8}
+.fh{margin:8px 0 -4px;font-size:14px;color:var(--pri-d,var(--pri))}
+.evcomms{display:flex;flex-direction:column;gap:4px;max-height:150px;overflow:auto;border:1px solid var(--line2);border-radius:8px;padding:8px}
+
+/* 關於開發者 */
+.about { max-width: 760px; display: flex; flex-direction: column; gap: 20px; }
+.about-card { display: flex; gap: 24px; align-items: center; padding: 22px; }
+.about-card h2 { margin: 0 0 8px; font-size: 22px; }
+.about-card p { margin: 0 0 8px; line-height: 1.7; }
+.about-avatar { width: 160px; height: 160px; border-radius: 50%; object-fit: cover; flex: none; }
+.about-link { color: var(--link); word-break: break-all; }
+.about-support { flex-direction: column; align-items: flex-start; }
+.about-pay { width: 100%; max-width: 600px; height: auto; border-radius: 10px; }
+body.privacy #view .about-pay, body.privacy #view .about-avatar { filter: none; }
+@media (max-width: 640px) { .about-card { flex-direction: column; text-align: center; } .about-support { align-items: center; } }

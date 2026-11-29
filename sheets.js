@@ -2,6 +2,14 @@
 'use strict';
 // 產生要同步到 Google 表格、或匯出 Excel 的表格內容（電腦版與手機版共用）
 const M = typeof module !== 'undefined' && module.exports ? require('./model') : window.Model;
+const I18N = typeof module !== 'undefined' && module.exports ? require('./i18n') : window.I18N;
+// 英文介面：欄名和程式填的固定字換成英文（工作表名稱不變，才不會在試算表裡多出新分頁）
+const FIXED = new Set(['準備中', '製作中', '已交付', '已收稿', '保密委託', '未定', '結案', '無', '已收', '未收', '已付', '未付', '委託']);
+function localize(sh) {
+  if (!I18N || !I18N.on()) return sh;
+  const cell = (v) => (typeof v === 'string' && (FIXED.has(v) || /^有（\d+）$/.test(v)) ? I18N.L(v) : v);
+  return Object.assign({}, sh, { header: sh.header.map((h) => I18N.L(h)), title: sh.title ? I18N.L(sh.title).replace(' ’s', '’s') : sh.title, rows: sh.rows.map((r) => r.map(cell)) });
+}
 
 function mask(name) {
   const s = String(name || '');
@@ -119,16 +127,16 @@ function syncSheets(db, now) {
   if (on.internal) out.push(internalSheet(db, now));
   if (on.payments) out.push(paymentSheet(db, now));
   if (on.clients) out.push(clientSheet(db, now));
-  return out.map((sh) => forBook(db, sh, true));
+  return out.map((sh) => localize(forBook(db, sh, true)));
 }
 
 function allSheets(db, now) {
   const list = [internalSheet(db, now), paymentSheet(db, now), clientSheet(db, now)];
   if (db.book !== 'client') list.push(publicSheet(db, now));
-  return list.map((sh) => forBook(db, sh, false));
+  return list.map((sh) => localize(forBook(db, sh, false)));
 }
-function csvSheet(db, now) { return forBook(db, internalSheet(db, now), false); }
+function csvSheet(db, now) { return localize(forBook(db, internalSheet(db, now), false)); }
 
-const API = { publicSheet, internalSheet, paymentSheet, clientSheet, syncSheets, allSheets, csvSheet, mask };
+const API = { localize, publicSheet, internalSheet, paymentSheet, clientSheet, syncSheets, allSheets, csvSheet, mask };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Sheets = API;
 })();

@@ -1,7 +1,32 @@
 'use strict';
 /* 繪師委託帳本｜完整版介面（電腦版與手機版共用；繪師帳與委託者帳共用同一套畫面） */
 const M = window.Model;
+const I18N = window.I18N;
 // window.api 由 preload 提供
+
+// 介面語言：繁體中文／English（存在這台裝置，不會同步）
+const LANGS = { zh: '繁體中文', en: 'English' };
+function langPref() { try { const v = localStorage.getItem('al-lang'); return LANGS[v] ? v : 'zh'; } catch (e) { return 'zh'; } }
+I18N.setLang(langPref());
+const EN = () => I18N.on();
+const LOC = () => I18N.locale();
+function applyLang() {
+  document.documentElement.lang = EN() ? 'en' : 'zh-Hant-TW';
+  // index.html 裡固定的文字（側欄按鈕、說明）
+  document.querySelectorAll('[data-i18n-src], .brand, [data-book], #side .side-btn:not(#privacy-btn)').forEach((el) => {
+    if (!el.dataset.i18nSrc) el.dataset.i18nSrc = el.textContent;
+    el.textContent = I18N.L(el.dataset.i18nSrc);
+  });
+  document.querySelectorAll('[title], [aria-label]').forEach((el) => {
+    for (const a of ['title', 'aria-label']) {
+      if (!el.hasAttribute(a) || el.closest('#view, #modal-root')) continue;
+      const k = 'i18n' + a.replace('-', '');
+      if (!el.dataset[k]) el.dataset[k] = el.getAttribute(a);
+      el.setAttribute(a, I18N.L(el.dataset[k]));
+    }
+  });
+  if (window.api && api.setLang) api.setLang(I18N.getLang());
+}
 
 // 外觀：跟隨系統／淺色／深色（存在這台裝置，不會同步）
 const THEMES = { auto: '系統', light: '淺色', dark: '深色' };
@@ -44,26 +69,34 @@ const BOOK = () => (S.db && S.db.book) || 'artist';
 const CLIENT = () => BOOK() === 'client';
 const WEB = () => !!(S.info && S.info.web);
 // 畫面文字：委託者帳把固定用詞換成委託者的說法（esc 包起來的使用者內容不換）
+// 英文介面：委託者用詞換完後，再把程式內建的文字換成英文（一樣不動使用者內容）
 function tr(html) {
   html = String(html ?? '');
-  if (!CLIENT()) return html.replace(/[\uE000\uE001]/g, '');
+  const sw = CLIENT(), en = EN();
+  if (!sw && !en) return html.replace(/[\uE000\uE001]/g, '');
+  const fix = (t) => { if (sw) t = M.swapTerms(t, 'client'); return en ? I18N.mark(t) : t; };
   let out = '', i = 0;
   while (i < html.length) {
     const a = html.indexOf(P0, i);
-    if (a < 0) { out += M.swapTerms(html.slice(i), 'client'); break; }
-    out += M.swapTerms(html.slice(i, a), 'client');
+    if (a < 0) { out += fix(html.slice(i)); break; }
+    out += fix(html.slice(i, a));
     const b = html.indexOf(P1, a);
     out += html.slice(a + 1, b < 0 ? html.length : b);
     i = b < 0 ? html.length : b + 1;
   }
-  return out.replace(/[\uE000\uE001]/g, '');
+  out = out.replace(/[\uE000\uE001]/g, '');
+  return en ? I18N.finish(out) : out;
 }
+// 程式自己產生的訊息（錯誤、狀態）：只做 HTML 跳脫，不擋翻譯
+const escT = (v) => String(v ?? '').replace(/[&<>"'\uE000\uE001]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\uE000': '', '\uE001': '' }[c]));
+// 對話框（confirm）也要換用詞與語言
+{ const c0 = window.confirm.bind(window); window.confirm = (m) => c0(tr(escT(m)).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")); }
 const $ = (sel, root = document) => root.querySelector(sel);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 const PV = () => !!(S.db && S.db.settings.privacyMode);
 const maskTxt = (v) => { const t = String(v ?? ''); if (!t) return t; return t.length <= 1 ? t + '○' : t[0] + '○'.repeat(Math.min(3, t.length - 1)); };
 const pv = (v) => PV() ? maskTxt(v) : String(v ?? '');
-const amt = (n) => PV() ? '●●●' : Number(n || 0).toLocaleString('zh-TW');
+const amt = (n) => PV() ? '●●●' : Number(n || 0).toLocaleString(LOC());
 const money = (n) => `${S.db.settings.currency} ${amt(n)}`;
 // 常用貨幣（設定裡的下拉選單），不在清單裡的可以選「自訂」
 const CURRENCIES = [['NT$', '新台幣'], ['HK$', '港幣'], ['US$', '美元'], ['¥', '日圓'], ['₩', '韓元'], ['RMB', '人民幣'], ['€', '歐元'], ['£', '英鎊'], ['S$', '新加坡幣'], ['MOP', '澳門幣'], ['A$', '澳幣'], ['C$', '加幣']];
@@ -73,13 +106,15 @@ const RISKY = /\.(exe|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|ws|msi|ms
 const isImg = (f) => f && IMG_EXT.test(f.file || '');
 const extOf = (f) => ((f && f.name) || '').split('.').pop().slice(0, 6).toUpperCase() || 'FILE';
 const md = (d) => { const p = M.parseDate(d); return p ? `${p.getMonth() + 1}/${p.getDate()}` : ''; };
-const wk = (d) => { const p = M.parseDate(d); return p ? '日一二三四五六'[p.getDay()] : ''; };
+const wk = (d) => { const p = M.parseDate(d); return p ? I18N.wk(p.getDay()) : ''; };
 const sizeTxt = (b) => !b ? '' : b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const clientOf = (c) => S.db.clients.find((x) => x.id === c.clientId);
 const comm = (id) => S.db.commissions.find((c) => c.id === id);
 const client = (id) => S.db.clients.find((c) => c.id === id);
 const nickOf = (cl) => cl ? pv(cl.nickname || cl.name || '（未命名）') : '（未指定）';
 const initial = (cl) => (nickOf(cl).trim()[0] || '?').toUpperCase();
+// 固定選項：值維持中文（資料與名片代碼用），顯示文字跟著語言
+const optListT = (arr, sel) => arr.map((v) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${escT(v)}</option>`).join('');
 const optList = (arr, sel) => arr.map((v) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
 
 function toast(msg, ms = 2600) {
@@ -104,14 +139,45 @@ function route() {
 }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
+// 切換語言：內建的階段、類型、款項來源名稱若還是預設值，問要不要一起換（會同步到其他裝置）
+function defaultPairs() {
+  const z = [...M.DEFAULT_STAGES, ...M.CLIENT_STAGES].map((x) => x.name).concat(M.DEFAULT_TYPES, M.CLIENT_TYPES, M.DEFAULT_PAY_SOURCES, M.CLIENT_PAY_SOURCES, ['接單中']);
+  return [...new Set(z)].map((a) => [a, I18N.dict[a]]).filter(([a, b]) => b && a !== b);
+}
+function localizeDefaults(db, to) {
+  const map = new Map(defaultPairs().map(([zh, en]) => (to === 'en' ? [zh, en] : [en, zh])));
+  const f = (v) => (map.has(v) ? map.get(v) : v);
+  let n = 0;
+  const g = (v) => { const r = f(v); if (r !== v) n++; return r; };
+  const s = db.settings;
+  s.stages.forEach((st) => { st.name = g(st.name); });
+  s.commissionTypes = s.commissionTypes.map(g);
+  s.paySources = s.paySources.map(g);
+  s.sync.statusText = g(s.sync.statusText);
+  db.commissions.forEach((c) => { const t = g(c.type); if (t !== c.type) { c.type = t; touch(c); } c.payments.forEach((p) => { p.source = g(p.source); }); });
+  return n;
+}
+async function setLangUi(l, quiet) {
+  try { localStorage.setItem('al-lang', l); } catch (e) { /* 忽略 */ }
+  I18N.setLang(l); S.syncPreview = null; applyLang();
+  const to = I18N.getLang();
+  const probe = JSON.parse(JSON.stringify(S.db));
+  if (!quiet && localizeDefaults(probe, to)) {
+    const ok = await confirmBox(to === 'en' ? '也把內建的進度階段、類型和款項來源名稱換成英文嗎？' : '也把內建的進度階段、類型和款項來源名稱換回中文嗎？',
+      '只會換還是預設名稱的項目，你自己改過的不會動。有設定同步的話，其他裝置也會看到新的名稱。', '換');
+    if (ok) { localizeDefaults(S.db, to); await commit(); return; }
+  }
+  render();
+}
+
 function render() {
   if (!S.db) return;
   document.body.classList.toggle('privacy', PV());
   const r = route();
-  const views = { overview: vOverview, c: vCommission, clients: vClients, client: vClient, payments: vPayments, calendar: vCalendar, gallery: vGallery, sync: vSync, settings: vSettings, more: vMore, mycard: vMyCard };
+  const views = { overview: vOverview, c: vCommission, clients: vClients, client: vClient, payments: vPayments, calendar: vCalendar, gallery: vGallery, sync: vSync, settings: vSettings, more: vMore, mycard: vMyCard, about: vAbout };
   const navKey = { c: 'overview', client: 'clients' }[r.name] || r.name;
   document.querySelectorAll('#side a').forEach((a) => a.classList.toggle('on', a.dataset.nav === navKey));
-  const tabKey = ['gallery', 'sync', 'settings', 'mycard'].includes(navKey) ? 'more' : navKey;
+  const tabKey = ['gallery', 'sync', 'settings', 'mycard', 'about'].includes(navKey) ? 'more' : navKey;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.nav === tabKey));
   sideNav();
   const fn = views[r.name];
@@ -125,6 +191,7 @@ function render() {
 }
 
 function quickRoutes(r) {
+  if (r.name === 'calendar' && /^ev-/.test(r.id)) { const e = evOf(r.id.slice(3)); history.replaceState(null, '', '#/calendar'); if (e) formEvent(e); return; }
   // 手機相機掃電腦的 QR code 會開 #/link/連線代碼：先把代碼從網址列拿掉，再問要不要連線
   if (r.name === 'link') {
     const code = findLinkCode(r.id);
@@ -141,29 +208,29 @@ function sideStatus() {
   const m = S.db.meta;
   const sync = !S.db.settings.sync.url ? 'Google 表格：未設定'
     : S.syncRunning ? '同步中…'
-      : m.lastSyncError ? `同步失敗：${new Date(m.lastSyncError.at).toLocaleString('zh-TW', { hour12: false })}`
-        : m.lastSync ? `上次同步：${new Date(m.lastSync).toLocaleString('zh-TW', { hour12: false })}` : '尚未同步';
+      : m.lastSyncError ? `同步失敗：${new Date(m.lastSyncError.at).toLocaleString(LOC(), { hour12: false })}`
+        : m.lastSync ? `上次同步：${new Date(m.lastSync).toLocaleString(LOC(), { hour12: false })}` : '尚未同步';
   const bk = !S.db.settings.backupFolders.length ? '⚠ 尚未設定備份'
     : S.backupRunning ? '備份中…'
-      : m.lastBackup ? `上次備份：${new Date(m.lastBackup.at).toLocaleString('zh-TW', { hour12: false })}` : '尚未備份';
+      : m.lastBackup ? `上次備份：${new Date(m.lastBackup.at).toLocaleString(LOC(), { hour12: false })}` : '尚未備份';
   const up = m.update && m.update.newer && m.update.latest ? `<br><a href="#/settings" class="side-up">● 有新版本 v${esc(m.update.latest.version)}</a>` : '';
   const cm = S.db.meta.cloud;
   const cloud = !S.cloud || !S.cloud.effective || !S.cloud.effective.url ? '' : S.cloudRunning ? '<br>手機同步中…'
-    : cm && cm.error ? `<br><span class="side-err">手機同步失敗</span>` : cm && cm.at ? `<br>手機同步：${esc(new Date(cm.at).toLocaleString('zh-TW', { hour12: false }))}` : '';
-  $('#side-status').innerHTML = tr(`${esc(sync)}<br>${esc(WEB() ? '備份：用「設定與備份 › 匯出備份檔」' : bk)}${cloud}${up}`);
+    : cm && cm.error ? `<br><span class="side-err">手機同步失敗</span>` : cm && cm.at ? `<br>手機同步：${esc(new Date(cm.at).toLocaleString(LOC(), { hour12: false }))}` : '';
+  $('#side-status').innerHTML = tr(`${escT(sync)}<br>${escT(WEB() ? '備份：用「設定與備份 › 匯出備份檔」' : bk)}${cloud}${up}`);
   const pb = $('#privacy-btn');
-  if (pb) { pb.textContent = PV() ? '隱私模式：開' : '隱私模式：關'; pb.classList.toggle('on', PV()); pb.setAttribute('aria-pressed', String(PV())); }
+  if (pb) { pb.textContent = I18N.L(PV() ? '隱私模式：開' : '隱私模式：關'); pb.classList.toggle('on', PV()); pb.setAttribute('aria-pressed', String(PV())); }
 }
 
 // 側邊選單：依帳本換用詞、切換鈕狀態；委託者帳沒有桌面小工具
 function sideNav() {
   document.querySelectorAll('#side a[data-nav], #tabs a[data-nav]').forEach((a) => {
     if (!a.dataset.label) a.dataset.label = a.textContent;
-    a.textContent = M.swapTerms(a.dataset.label, BOOK());
+    a.textContent = I18N.L(M.swapTerms(a.dataset.label, BOOK()));
   });
   document.querySelectorAll('[data-book]').forEach((b) => { const on = b.dataset.book === BOOK(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   const w = $('#side [data-act=openWidget]'); if (w) w.hidden = CLIENT() || WEB();
-  document.title = '繪師委託帳本';
+  document.title = I18N.L('繪師委託帳本');
 }
 
 // ───────── 流程：進度變更、交付檢查、結案、收款連動 ─────────
@@ -210,7 +277,7 @@ async function deliverCheck(id) {
 async function maybeClose(id) {
   const c = comm(id);
   if (!c || c.closed || !M.isDelivered(S.db, c) || !(Number(c.price) > 0) || M.unpaid(c) > 0) return;
-  if (!(await confirmBox('款項已收齊，要結案嗎？', `「${c.title || c.type}」已交付，款項也收齊了。結案後會從看板移到「已結案」。`, '結案'))) return;
+  if (!(await confirmBox('款項已收齊，要結案嗎？', `「${c.title || c.type}」已交付，款項也收齊了。結案後會從看板移到「已結案」。`, EN() ? 'Close' : '結案'))) return;
   closeCommission(comm(id));
   await commit('已結案');
 }
@@ -261,7 +328,7 @@ function thumbs(list, slot, owner) {
     </figure>`).join('')}</div>`;
 }
 function dropZone(slot, owner, text) {
-  return `<div class="drop-zone mt" data-drop="${slot}" data-owner="${owner}" data-act="pick" data-slot="${slot}" role="button" tabindex="0">${esc(text)}</div>`;
+  return `<div class="drop-zone mt" data-drop="${slot}" data-owner="${owner}" data-act="pick" data-slot="${slot}" role="button" tabindex="0">${escT(text)}</div>`;
 }
 
 // 附件欄位對應
@@ -344,8 +411,8 @@ function vOverview() {
         const d = deadlineInfo(c);
         return `<tr class="click" data-act="openC" data-id="${c.id}">
           <td>${esc(c.code)}</td><td>${esc(nickOf(clientOf(c)))}</td><td>${esc(c.title)}</td><td>${esc(c.type)}</td>
-          <td>${esc(c.closed ? '結案' : M.stageOf(S.db, c).name)}</td><td class="${d.cls}">${esc(d.txt)}</td>
-          <td>${money(c.price)}</td><td>${esc(payInfo(c))}</td><td>${M.countedRevisions(c)} / ${c.freeRevisions}</td>
+          <td>${escT(c.closed ? '結案' : M.stageOf(S.db, c).name)}</td><td class="${d.cls}">${escT(d.txt)}</td>
+          <td>${money(c.price)}</td><td>${escT(payInfo(c))}</td><td>${M.countedRevisions(c)} / ${c.freeRevisions}</td>
           ${CLIENT() ? '' : `<td>${c.sourceFiles.length ? '✓' : (M.isDelivered(S.db, c) || c.closed ? '<span class="tag warn">缺</span>' : '—')}</td>`}</tr>`;
       }).join('') || '<tr><td colspan="10" class="empty">沒有符合條件的委託</td></tr>'}</tbody></table></div>`;
   }
@@ -380,6 +447,7 @@ function vOverview() {
     </select>
   </div>
   <div class="mt">${body}</div>
+  ${eventPanel()}
   ${CLIENT() && S.db.commissions.length ? clientPanels() : ''}`;
 }
 
@@ -393,7 +461,7 @@ function clientPanels() {
   return `<div class="split mt">
     <section class="panel main"><h2>該付款了</h2><div class="mt">${toPay.map((c) => row(c, `${M.isDelivered(S.db, c) ? '尾款' : '待付'} ${money(M.unpaid(c))}`, 'warnc')).join('') || '<div class="sub">目前沒有要付的款項</div>'}</div>
       <p class="hint">已收稿但還沒付清，或登記了「未付」的款項會列在這裡。</p></section>
-    <section class="panel aside"><h2>即將交稿</h2><div class="mt">${soon.map((x) => row(x.c, esc(deadlineInfo(x.c).txt), deadlineInfo(x.c).cls)).join('') || '<div class="sub">最近沒有預計交稿的委託</div>'}</div></section>
+    <section class="panel aside"><h2>即將交稿</h2><div class="mt">${soon.map((x) => row(x.c, escT(deadlineInfo(x.c).txt), deadlineInfo(x.c).cls)).join('') || '<div class="sub">最近沒有預計交稿的委託</div>'}</div></section>
   </div>`;
 }
 
@@ -405,7 +473,7 @@ function cardHtml(c) {
       <div class="av">${esc(initial(cl))}</div>
       <div style="min-width:0"><div style="font-weight:700">${esc(nickOf(cl))}</div><div class="sub" style="font-size:12px">${esc(c.title || c.type)}</div></div>
     </div>
-    <div class="between" style="margin-top:9px;font-size:12px"><span class="${d.cls}">${esc(d.txt)}</span><span class="sub" style="font-size:12px">${esc(payInfo(c))}</span></div>
+    <div class="between" style="margin-top:9px;font-size:12px"><span class="${d.cls}">${escT(d.txt)}</span><span class="sub" style="font-size:12px">${escT(payInfo(c))}</span></div>
     ${missing ? '<div style="margin-top:6px"><span class="tag warn">缺繪圖原檔</span></div>' : ''}
     <div class="bar"><i style="width:${M.progressPct(S.db, c)}%"></i></div>
   </a>`;
@@ -434,7 +502,7 @@ function vCommission(id) {
     </div>
     <div class="row">
       <button class="btn" data-act="editC" data-id="${c.id}">編輯</button>
-      <button class="btn" data-act="toggleClose" data-id="${c.id}">${c.closed ? '重新開啟' : '結案'}</button>
+      <button class="btn" data-act="toggleClose" data-id="${c.id}">${c.closed ? '重新開啟' : EN() ? 'Close' : '結案'}</button>
       <button class="btn danger" data-act="delC" data-id="${c.id}">刪除</button>
       ${!c.closed && next ? `<button class="btn pri" data-act="nextStage" data-id="${c.id}">推進到「${esc(next.name)}」</button>` : ''}
     </div>
@@ -489,11 +557,12 @@ function vCommission(id) {
     </div>
 
     <aside class="aside">
+      ${(() => { const evs = (S.db.events || []).filter((e) => e.commissionIds.includes(c.id)); return evs.length ? `<section class="panel col"><h2>相關活動</h2>${evs.map((e) => `<a href="#" class="plist between" data-act="evOpen" data-id="${e.id}"><span>${esc(e.title)}</span><span class="sub">${e.submitBy ? `送稿 ${md(e.submitBy)}` : evRange(e)}</span></a>`).join('')}</section>` : ''; })()}
       ${casePanel(c)}
       <section class="${d.cls ? 'warnpanel' : 'panel'}">
         <h2>死線</h2>
         <div style="font-size:28px;font-weight:700;margin-top:8px">${c.deadline ? `${md(c.deadline)}（${wk(c.deadline)}）` : '未定'}</div>
-        <div style="margin-top:4px">${esc(d.txt)}</div>
+        <div style="margin-top:4px">${escT(d.txt)}</div>
         <div class="mt">${c.milestones.slice().sort((a, b) => (a.date || '').localeCompare(b.date || '')).map((m) => `
           <div class="ms ${m.done ? 'done' : ''}">
             <input type="checkbox" data-chg="msDone" data-owner="${c.id}" data-mid="${m.id}" ${m.done ? 'checked' : ''} aria-label="完成 ${esc(m.name)}">
@@ -537,7 +606,7 @@ function vCommission(id) {
         <div class="mt hint">${!set.backupFolders.length
           ? '<span class="badc">⚠ 還沒有設定備份資料夾</span>，原檔目前只存在這台電腦。<a href="#/settings">前往設定備份</a>'
           : newSince ? `<span class="warnc">有 ${newSince} 個新檔案還沒備份</span>，會在一分鐘內自動備份。<button class="btn sm" data-act="runBackup">立即備份</button>`
-            : `✓ 已備份到 ${set.backupFolders.length} 個位置（${lastBk ? new Date(lastBk.at).toLocaleString('zh-TW', { hour12: false }) : ''}）`}</div>
+            : `✓ 已備份到 ${set.backupFolders.length} 個位置（${lastBk ? new Date(lastBk.at).toLocaleString(LOC(), { hour12: false }) : ''}）`}</div>
       </section>`}
 
       <section class="panel" style="line-height:1.8">
@@ -614,13 +683,13 @@ function vClient(id) {
       <section class="panel col">
         <div class="row" style="flex-wrap:nowrap"><div class="av lg">${esc(initial(cl))}</div>
           <div><h1 style="font-size:22px">${esc(nickOf(cl))}</h1><div class="sub">${cl.name ? `本名：${esc(pv(cl.name))}` : ''}${cl.nickname && cl.name ? '｜' : ''}${cl.nickname ? `暱稱：${esc(pv(cl.nickname))}` : ''}</div></div></div>
-        <div class="row" style="gap:6px">${CLIENT() && cl.openStatus ? `<span class="tag ${cl.openStatus === '開放接單' ? 'pri' : 'warn'}">${esc(cl.openStatus)}</span>` : ''}${cl.tags.map((t) => `<span class="tag pri tagx"><button type="button" class="tlink" data-act="ctagGo" data-tag="${esc(t)}" title="看所有有這個標籤的委託人">#${esc(t)}</button><button type="button" class="tdel" data-act="tagDel" data-id="${cl.id}" data-tag="${esc(t)}" aria-label="移除標籤 ${esc(t)}">×</button></span>`).join('')}
+        <div class="row" style="gap:6px">${CLIENT() && cl.openStatus ? `<span class="tag ${cl.openStatus === '開放接單' ? 'pri' : 'warn'}">${escT(cl.openStatus)}</span>` : ''}${cl.tags.map((t) => `<span class="tag pri tagx"><button type="button" class="tlink" data-act="ctagGo" data-tag="${esc(t)}" title="看所有有這個標籤的委託人">#${esc(t)}</button><button type="button" class="tdel" data-act="tagDel" data-id="${cl.id}" data-tag="${esc(t)}" aria-label="移除標籤 ${esc(t)}">×</button></span>`).join('')}
           <form class="tagadd" data-form="tagAdd" data-owner="${cl.id}"><input type="text" name="tag" list="alltags-dl" placeholder="＋ 標籤" aria-label="新增標籤"><datalist id="alltags-dl">${allTags().filter(([t]) => !cl.tags.includes(t)).map(([t]) => `<option value="${esc(t)}">`).join('')}</datalist></form></div>
         ${CLIENT() ? artistExtras(cl) : ''}
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">社群連結</h3>
           ${cl.socials.map((s) => `<div><a href="${esc(s.url)}" data-act="ext" data-url="${esc(s.url)}">${esc(s.platform)}　${PV() ? '（隱私模式）' : esc(s.url.replace(/^https?:\/\/(www\.)?/, ''))} ↗</a></div>`).join('') || '<div class="sub">—</div>'}</div>
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">聯繫管道</h3>
-          ${cl.contacts.map((x) => `<div>${x.primary ? '<b>主要</b>　' : ''}${esc(x.type)}：${esc(pv(x.value))}</div>`).join('') || '<div class="sub">—</div>'}
+          ${cl.contacts.map((x) => `<div>${x.primary ? '<b>主要</b>　' : ''}${escT(x.type)}：${esc(pv(x.value))}</div>`).join('') || '<div class="sub">—</div>'}
           ${cl.replyTime ? `<div class="sub">回覆時段：${esc(cl.replyTime)}</div>` : ''}</div>
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">私人備註（不會出現在公開排單和表格）</h3>
           <div style="white-space:pre-wrap;background:var(--stripe);border:1px solid var(--line2);border-radius:8px;padding:10px;line-height:1.7">${PV() ? '（隱私模式中不顯示）' : esc(cl.notes || '—')}</div></div>
@@ -631,7 +700,7 @@ function vClient(id) {
         <h2>聯繫簡易紀錄</h2>
         <form class="col mt" data-form="addLog" data-owner="${cl.id}" style="gap:8px">
           <div class="row" style="flex-wrap:nowrap"><input type="date" name="date" value="${M.today()}" aria-label="日期" style="width:150px">
-            <select name="channel" aria-label="管道">${optList(channels, (cl.contacts.find((x) => x.primary) || {}).type)}</select></div>
+            <select name="channel" aria-label="管道">${optListT(channels, (cl.contacts.find((x) => x.primary) || {}).type)}</select></div>
           <div class="row" style="flex-wrap:nowrap"><input type="text" name="text" placeholder="聊了什麼（例：傳草稿，對方要改手勢）" aria-label="內容"><button class="btn sm" type="submit">記錄</button></div>
         </form>
         <div class="col mt" style="gap:10px">${logs.map((l) => `<div class="between" style="align-items:flex-start;flex-wrap:nowrap"><div><span class="sub">${esc(md(l.date))} ${esc(l.channel)}</span><br>${PV() ? '（隱私模式中不顯示）' : esc(l.text)}</div>
@@ -682,7 +751,7 @@ function vPayments() {
     <div class="stat"><div class="sub">已登記未收</div><div class="n">${money(sumPend)}</div></div>
     <div class="stat warn"><div class="sub">進行中委託尚未收齊</div><div class="n">${noPay.length} <small>件，共 ${money(noPay.reduce((a, c) => a + M.unpaid(c), 0))}</small></div></div>
   </div>
-  ${Object.keys(byAcc).length ? `<div class="row mt sub">已收款依帳戶：${Object.entries(byAcc).map(([k, n]) => `<span class="tag pri">${esc(pv(k))} ${money(n)}</span>`).join(' ')}</div>` : ''}
+  ${Object.keys(byAcc).length ? `<div class="row mt sub">已收款依帳戶：${Object.entries(byAcc).map(([k, n]) => `<span class="tag pri">${k === '未指定帳戶' ? escT(k) : esc(pv(k))} ${money(n)}</span>`).join(' ')}</div>` : ''}
   <div class="panel mt scroll-x"><table class="t" style="min-width:980px"><thead><tr><th>日期</th><th>委託</th><th>委託人</th><th>款項</th><th>金額</th><th>方式</th><th>款項來源</th><th>收款帳戶</th><th>付款人／後五碼</th><th>狀態</th></tr></thead><tbody>
   ${list.map(({ p, c }) => `<tr class="click" data-act="openC" data-id="${c.id}"><td>${esc(p.date || '—')}</td><td>${esc(c.code)} ${esc(c.title)}</td><td>${esc(nickOf(clientOf(c)))}</td>
     <td>${esc(p.label)}${p.note ? `<div class="sub" style="font-size:12px">${esc(p.note)}</div>` : ''}</td><td>${money(p.amount)}</td><td>${esc(p.method)}</td><td>${esc(p.source || '—')}</td><td>${esc(pv(M.accountLabel(S.db, p.account)) || '—')}</td><td>${esc(pv(p.payer) || '—')}</td>
@@ -701,8 +770,18 @@ function vCalendar() {
   for (const c of S.db.commissions) {
     if (c.closed) continue;
     const nick = nickOf(clientOf(c));
-    if (c.deadline && !M.isDelivered(S.db, c)) add(c.deadline, { cls: 'dl', txt: `死線｜${nick} ${c.title}`, id: c.id });
+    if (c.deadline && !M.isDelivered(S.db, c)) add(c.deadline, { cls: 'dl', pre: '死線｜', txt: `${nick} ${c.title}`, id: c.id });
     for (const m of c.milestones) if (m.date && !m.done) add(m.date, { cls: 'ms', txt: `${m.name}｜${nick}`, id: c.id });
+  }
+  // 排程：活動（跨天的每天都標）、送稿截止、記事
+  for (const e of S.db.events || []) {
+    const t = PV() ? '（隱私模式）' : e.title;
+    if (e.kind === 'event' && e.date) {
+      const end = e.endDate && e.endDate > e.date ? e.endDate : e.date;
+      for (let d = M.parseDate(e.date), n = 0; d && M.fmtDate(d) <= end && n < 31; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), n++) add(M.fmtDate(d), { cls: 'ev', pre: '活動｜', txt: t, ev: e.id, done: e.done });
+    }
+    if (e.kind === 'event' && e.submitBy) add(e.submitBy, { cls: 'sb', pre: `${e.submitted ? '✓ ' : ''}送稿截止｜`, txt: t, ev: e.id, done: e.submitted || e.done });
+    if (e.kind === 'note' && e.date) add(e.date, { cls: 'nt', pre: e.done ? '✓ ' : '', txt: t, ev: e.id, done: e.done });
   }
   const todayS = M.today();
   let cells = '';
@@ -710,14 +789,17 @@ function vCalendar() {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
     const ds = M.fmtDate(d);
     cells += `<div class="d ${d.getMonth() !== mo ? 'out' : ''} ${ds === todayS ? 'today' : ''}"><span class="num">${d.getDate()}</span>
-      ${(events[ds] || []).map((e) => `<button class="chip ${e.cls}" data-act="openC" data-id="${e.id}" title="${esc(e.txt)}">${esc(e.txt)}</button>`).join('')}</div>`;
+      ${(events[ds] || []).map((e) => e.ev ? `<button class="chip ${e.cls}${e.done ? ' done' : ''}" data-act="evOpen" data-id="${e.ev}" title="${escT(e.pre || '')}${esc(e.txt)}">${escT(e.pre || '')}${esc(e.txt)}</button>` : `<button class="chip ${e.cls}" data-act="openC" data-id="${e.id}" title="${escT(e.pre || '')}${esc(e.txt)}">${escT(e.pre || '')}${esc(e.txt)}</button>`).join('')}
+      <button class="dadd" data-act="evNew" data-kind="note" data-date="${ds}" aria-label="在 ${ds} 新增記事" title="新增記事">＋</button></div>`;
   }
   const prev = M.fmtDate(new Date(y, mo - 1, 1)).slice(0, 7), nextM = M.fmtDate(new Date(y, mo + 1, 1)).slice(0, 7);
-  return `<div class="between"><h1>死線行事曆</h1><div class="row">
+  return `<div class="between"><h1>行事曆與排程</h1><div class="row">
     <button class="btn" data-act="calMonth" data-v="${prev}">← 上個月</button><b style="min-width:110px;text-align:center">${y} 年 ${mo + 1} 月</b>
-    <button class="btn" data-act="calMonth" data-v="${nextM}">下個月 →</button><button class="btn" data-act="calMonth" data-v="">今天</button></div></div>
-    <div class="row mt sub"><span class="chip dl" style="width:auto">死線</span><span class="chip ms" style="width:auto">階段交付日</span></div>
-    <div class="cal mt">${'日一二三四五六'.split('').map((w) => `<div class="h">${w}</div>`).join('')}${cells}</div>`;
+    <button class="btn" data-act="calMonth" data-v="${nextM}">下個月 →</button><button class="btn" data-act="calMonth" data-v="">今天</button>
+    <button class="btn" data-act="evNew" data-kind="note">＋ 記事</button><button class="btn pri" data-act="evNew" data-kind="event">＋ 場次活動</button></div></div>
+    <div class="row mt sub"><span class="chip dl" style="width:auto">死線</span><span class="chip ms" style="width:auto">階段交付日</span><span class="chip ev" style="width:auto">活動</span><span class="chip sb" style="width:auto">送稿截止</span><span class="chip nt" style="width:auto">記事</span></div>
+    <div class="cal mt">${I18N.wkAll().map((w) => `<div class="h">${w}</div>`).join('')}${cells}</div>
+    ${eventList()}`;
 }
 
 // ───────── 作品圖庫 ─────────
@@ -734,7 +816,7 @@ function vGallery() {
   <div class="thumbs gal gcols-${gc} mt">${items.map((x) => `
     <figure class="thumb"><button class="img" data-act="${x.slot === 'rev' ? 'viewRev' : 'view'}" data-slot="${x.slot}" data-owner="${x.c.id}" data-fid="${x.f.id}" data-rid="${x.rid || ''}" aria-label="檢視">
       ${isImg(x.f) ? `<img src="${imgUrl(x.f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
-      <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${esc(x.label)}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`).join('') || '<div class="panel empty">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>'}</div>`;
+      <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`).join('') || '<div class="panel empty">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>'}</div>`;
 }
 
 // ───────── Google 表格同步 ─────────
@@ -745,7 +827,7 @@ function vSync() {
   if (!pv && !cl) api.syncPreview().then((p) => { S.syncPreview = p; if (route().name === 'sync') render(); });
   const status = S.syncRunning ? '同步中…'
     : m.lastSyncError ? `<span class="badc">上次同步失敗</span>：${esc(m.lastSyncError.message)}`
-      : m.lastSync ? `✓ 上次同步：${new Date(m.lastSync).toLocaleString('zh-TW', { hour12: false })}` : '還沒同步過';
+      : m.lastSync ? `✓ 上次同步：${new Date(m.lastSync).toLocaleString(LOC(), { hour12: false })}` : '還沒同步過';
   return `<div class="between"><h1>Google 表格同步</h1><div class="row">
     ${m.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(m.sheetUrl)}">開啟 Google 表格 ↗</button>` : ''}
     <button class="btn" data-act="exportXlsx">匯出 Excel</button>
@@ -761,7 +843,7 @@ function vSync() {
         <label class="f">Apps Script 網頁應用程式網址（/exec 結尾）
           <input type="url" data-chg="syncUrl" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/……/exec"></label>
         <div class="f"><span>同步密碼（已自動放進腳本裡）</span>
-          <div class="row" style="flex-wrap:nowrap"><input type="text" readonly value="${esc(s.token || '（尚未產生）')}" class="mono" aria-label="同步密碼">
+          <div class="row" style="flex-wrap:nowrap"><input type="text" readonly value="${escT(s.token || '（尚未產生）')}" class="mono" aria-label="同步密碼">
           <button class="btn sm" data-act="newToken">${s.token ? '重新產生' : '產生'}</button></div></div>
         <button class="btn" data-act="copyScript">複製同步腳本</button>
         <label class="chk"><input type="checkbox" data-chg="syncAuto" ${s.auto ? 'checked' : ''}> 資料有變動就自動同步（約 20 秒後）</label>
@@ -833,7 +915,7 @@ const LOST_HELP = `<details class="casehelp"><summary>手機掉了怎麼辦？</
 function cloudPanel() {
   const c = S.cloud || {}, eff = c.effective || {};
   const m = S.db.meta.cloud || {};
-  const status = S.cloudRunning ? '同步中…' : m.error ? `<span class="badc">同步失敗</span>：${esc(m.error)}` : m.at ? `✓ 上次同步：${esc(new Date(m.at).toLocaleString('zh-TW', { hour12: false }))}` : '還沒同步過';
+  const status = S.cloudRunning ? '同步中…' : m.error ? `<span class="badc">同步失敗</span>：${escT(m.error)}` : m.at ? `✓ 上次同步：${esc(new Date(m.at).toLocaleString(LOC(), { hour12: false }))}` : '還沒同步過';
   return `<section class="panel mt col">
     <div class="between"><h2>電腦與手機同步</h2><button class="btn pri" data-act="runCloud" ${eff.url && !S.cloudRunning ? '' : 'disabled'}>立即同步</button></div>
     <p class="hint" style="margin:0">繪師帳和委託者帳會一起存到你自己的 Google 試算表（隱藏的工作表），電腦和手機打開時會自動拉取、修改後約 15 秒自動上傳。圖片檔案不會同步，只同步文字資料。</p>
@@ -874,6 +956,7 @@ function vSettings() {
     <div class="main">
       <section class="panel col">
         <h2>外觀</h2>
+        <div class="seg" role="group" aria-label="語言 Language" style="max-width:320px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-act="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
         <div class="seg theme-seg" role="group" aria-label="外觀">${Object.entries(THEMES).map(([k, v]) => `<button type="button" data-act="theme" data-v="${k}" class="${themePref() === k ? 'on' : ''}" aria-pressed="${themePref() === k}">${v}</button>`).join('')}</div>
         <h3 class="sub" style="font-weight:500;margin:4px 0 0">畫面大小</h3>
         <div class="seg" role="group" aria-label="畫面大小" style="max-width:560px">${ZOOM_LIST.map(([k, v]) => `<button type="button" data-act="zoom" data-v="${k}" class="${zoomPref() === k ? 'on' : ''}" aria-pressed="${zoomPref() === k}">${v}</button>`).join('')}</div>
@@ -882,7 +965,7 @@ function vSettings() {
         <h2>備份</h2>
         <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 表格同步頁），文字資料就會存一份在你的 Google 試算表。圖片不會同步，可以定期匯出備份檔存到雲端硬碟。</p>
         <div class="row"><button class="btn pri" data-act="runBackup">匯出備份檔（含圖片）</button><button class="btn" data-act="restore">從備份檔還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
-        ${S.db.meta.lastBackup ? `<div class="sub">上次匯出：${esc(new Date(S.db.meta.lastBackup.at).toLocaleString('zh-TW', { hour12: false }))}</div>` : ''}
+        ${S.db.meta.lastBackup ? `<div class="sub">上次匯出：${esc(new Date(S.db.meta.lastBackup.at).toLocaleString(LOC(), { hour12: false }))}</div>` : ''}
       </section>` : `<section class="panel col">
         <div class="between"><h2>備份</h2><div class="row"><button class="btn" data-act="addBackup">＋ 新增備份位置</button><button class="btn pri" data-act="runBackup" ${set.backupFolders.length && !S.backupRunning ? '' : 'disabled'}>${S.backupRunning ? '備份中…' : '立即備份'}</button></div></div>
         <p class="hint">備份會複製全部資料、修改過程圖、成品圖、設定圖和繪圖原檔。建議設兩個位置：<br>
@@ -891,7 +974,7 @@ function vSettings() {
         ${set.backupFolders.map((f) => {
           const r = lb && lb.results.find((x) => x.folder === f);
           return `<div class="file-row"><span class="file-ico">📁</span><div class="grow" style="min-width:0"><div style="word-break:break-all">${esc(f)}</div>
-            <div class="sub" style="font-size:12px">${r ? (r.ok ? `✓ ${new Date(lb.at).toLocaleString('zh-TW', { hour12: false })} 備份成功（新複製 ${r.copied} 個檔案）` : `<span class="badc">失敗：${esc(r.error)}</span>`) : '尚未備份'}</div></div>
+            <div class="sub" style="font-size:12px">${r ? (r.ok ? `✓ ${new Date(lb.at).toLocaleString(LOC(), { hour12: false })} 備份成功（新複製 ${r.copied} 個檔案）` : `<span class="badc">失敗：${escT(r.error)}</span>`) : '尚未備份'}</div></div>
             <button class="btn sm ghost danger" data-act="rmBackup" data-v="${esc(f)}">移除</button></div>`;
         }).join('') || '<div class="warnpanel" style="padding:12px">⚠ 還沒有設定備份位置，電腦壞掉時資料和原檔都救不回來。</div>'}
         <label class="chk"><input type="checkbox" data-chg="autoBackup" ${set.autoBackup ? 'checked' : ''}> 自動備份</label>
@@ -940,7 +1023,7 @@ function vSettings() {
         <div class="f">委託類型選項<span class="hint" style="margin:0">點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('commissionTypes', set.commissionTypes, '新增類型')}</div>
         ${(() => {
           const known = !S.view.customCur && CURRENCIES.some(([v]) => v === set.currency);
-          return `<label class="f">貨幣符號<select data-chg="currencySel">${CURRENCIES.map(([v, n]) => `<option value="${esc(v)}"${v === set.currency ? ' selected' : ''}>${esc(v)}｜${esc(n)}</option>`).join('')}<option value="__c"${known ? '' : ' selected'}>自訂…</option></select>
+          return `<label class="f">貨幣符號<select data-chg="currencySel">${CURRENCIES.map(([v, n]) => `<option value="${esc(v)}"${v === set.currency ? ' selected' : ''}>${esc(v)}｜${escT(n)}</option>`).join('')}<option value="__c"${known ? '' : ' selected'}>自訂…</option></select>
           ${known ? '' : `<input type="text" data-chg="currency" value="${esc(set.currency)}" placeholder="輸入貨幣符號" aria-label="自訂貨幣符號" style="margin-top:6px">`}</label>`;
         })()}
       </section>
@@ -978,7 +1061,7 @@ function vSettings() {
       <section class="panel" style="line-height:1.8">
         <h2>關於</h2>
         <div class="mt">繪師委託帳本 v${esc(info.version || '')}${WEB() ? '（手機版）' : ''}｜目前：${CLIENT() ? '委託者帳' : '繪師帳'}</div>
-        <div>製作人 肯茲</div>
+        <div>製作人 肯茲｜<a href="#/about">關於開發者 →</a></div>
         <div>問題回報與功能建議：<a href="mailto:leihustore@gmail.com" data-act="ext" data-url="mailto:leihustore@gmail.com">leihustore@gmail.com</a></div>
         <div class="row mt"><button class="btn sm" data-act="exportDiag">匯出診斷資訊</button><button class="btn sm" data-act="runWizard">重新執行首次設定</button></div>
         <p class="hint" style="margin:6px 0 0">回報問題時請寄「診斷資訊」檔，裡面只有版本、設定和錯誤紀錄，不含委託人資料。<b>請不要直接寄整個資料夾。</b></p>
@@ -987,8 +1070,8 @@ function vSettings() {
         <h2>版本更新</h2>
         ${(() => {
           const u = S.db.meta.update || {}; const L = u.latest;
-          const head = `<div>目前版本 v${esc(info.version || '')}${u.checkedAt ? `｜上次檢查 ${new Date(u.checkedAt).toLocaleString('zh-TW', { hour12: false })}` : ''}</div>`;
-          if (u.error) return head + `<div class="badc">檢查失敗：${esc(u.error)}</div>`;
+          const head = `<div>目前版本 v${esc(info.version || '')}${u.checkedAt ? `｜上次檢查 ${new Date(u.checkedAt).toLocaleString(LOC(), { hour12: false })}` : ''}</div>`;
+          if (u.error) return head + `<div class="badc">檢查失敗：${escT(u.error)}</div>`;
           if (u.newer && L) return head + `<div class="warnpanel" style="padding:12px 14px;line-height:1.7"><b>有新版本 v${esc(L.version)}</b>${L.date ? `（${esc(L.date)}）` : ''}
             ${L.notes.length ? `<ul style="margin:6px 0;padding-left:20px">${L.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
             ${L.files.length ? `<details><summary>檔案檢查碼（SHA-256）</summary>${L.files.map((f) => `<div class="mono" style="word-break:break-all;margin-top:4px">${esc(f.name)}<br>${esc(f.sha256)}</div>`).join('')}<p class="hint">下載後可以在 PowerShell 輸入 <span class="mono">Get-FileHash 檔名</span> 比對，數字一樣就代表檔案沒被改過。</p></details>` : ''}
@@ -1005,6 +1088,27 @@ function vSettings() {
   </div>`;
 }
 
+// 關於開發者（和雷虎練唱台相同的資訊）
+const TWITCH = 'https://www.twitch.tv/leihustore';
+function vAbout() {
+  return `<h1>關於開發者</h1>
+  <div class="about mt">
+    <section class="panel about-card">
+      <img src="img/kenzi.png" alt="雷虎 KENZI 的頭像" class="about-avatar" width="160" height="160">
+      <div>
+        <h2>雷虎</h2>
+        <p>一隻喜歡唱歌的毛毛雷虎，每天 19:00 在 Twitch 進行以歌回為主的直播。</p>
+        <p><a href="${TWITCH}" data-act="ext" data-url="${TWITCH}" class="about-link">${TWITCH}</a></p>
+      </div>
+    </section>
+    <section class="panel about-card about-support">
+      <p>如果這個委託帳本有確實幫到您，可以透過 LINEPAY 請雷虎喝杯飲料或延續開發。</p>
+      <img src="img/linepay.png" alt="LINE Pay 斗內 QR Code" class="about-pay" width="600" height="300">
+    </section>
+    <p class="hint">問題回報與功能建議：<a href="mailto:leihustore@gmail.com" data-act="ext" data-url="mailto:leihustore@gmail.com">leihustore@gmail.com</a></p>
+  </div>`;
+}
+
 // 手機版「更多」：放不進底部分頁列的頁面
 function vMore() {
   return `<h1>更多</h1>
@@ -1013,6 +1117,7 @@ function vMore() {
     <a href="#/gallery">作品圖庫</a>
     <a href="#/sync">Google 表格同步・電腦與手機同步</a>
     <a href="#/settings">設定與備份・深色模式</a>
+    <a href="#/about">關於開發者</a>
     <a href="#" data-act="exportXlsx">匯出 Excel</a>
     <a href="#" data-act="exportCsv">匯出 CSV</a>
   </div>
@@ -1045,8 +1150,8 @@ function closeModal(silent) {
 }
 function confirmBox(msg, detail, okText = '確定') {
   return new Promise((resolve) => {
-    openModal(`<h2>${esc(msg)}</h2>${detail ? `<p class="sub" style="line-height:1.7">${esc(detail)}</p>` : ''}
-      <form><div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">${esc(okText)}</button></div></form>`,
+    openModal(`<h2>${escT(msg)}</h2>${detail ? `<p class="sub" style="line-height:1.7">${escT(detail)}</p>` : ''}
+      <form><div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">${escT(okText)}</button></div></form>`,
     { onSubmit: () => { resolve(true); }, onClose: () => resolve(false) });
   });
 }
@@ -1104,7 +1209,7 @@ function formCommission(c, presetClient) {
         const q = b.dataset.entry === 'quick';
         f.classList.toggle('qmode', q);
         root.querySelectorAll('[data-entry]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
-        root.querySelector('[data-entry-hint]').textContent = q ? '只填必要的，其他之後在單筆委託裡補。會記住你上次選的方式。' : '所有欄位都在這裡；已經填的內容切換時會保留。';
+        root.querySelector('[data-entry-hint]').textContent = tr(q ? '只填必要的，其他之後在單筆委託裡補。會記住你上次選的方式。' : '所有欄位都在這裡；已經填的內容切換時會保留。');
         set.entryMode = q ? 'quick' : 'full';
       }));
       const pm = f.publicMode || { value: 'nick' }, hint = root.querySelector('[data-pm-hint]') || {};
@@ -1116,7 +1221,7 @@ function formCommission(c, presetClient) {
         tCus.style.display = tSel.value === '__c' ? '' : 'none';
       };
       const onType = () => {
-        if (getType() === '商業案' && pm.value === 'nick' && f.publicMode) { pm.value = 'anon'; hint.textContent = '商業案已自動改為匿名顯示，可以再自己調整'; }
+        if (['商業案', 'Commercial'].includes(getType()) && pm.value === 'nick' && f.publicMode) { pm.value = 'anon'; hint.textContent = tr('商業案已自動改為匿名顯示，可以再自己調整'); }
       };
       tSel.addEventListener('change', () => { showCus(); onType(); }); tCus.addEventListener('input', onType);
       const tsel = root.querySelector('[data-tpl]');
@@ -1181,8 +1286,8 @@ function formClient(cl) {
   const pmText = (cl.payMethods || []).map((x) => [x.label, x.detail].filter(Boolean).join('｜')).join('\n');
   const socials = cl.socials.length ? cl.socials : [{ platform: 'X', url: '' }, { platform: 'Facebook', url: '' }];
   const contacts = cl.contacts.length ? cl.contacts : [{ type: 'Discord', value: '', primary: true }];
-  const sRow = (s) => `<div class="subrow"><select name="sp">${optList(PLATFORMS, s.platform)}</select><input type="text" name="su" value="${esc(s.url)}" placeholder="網址或帳號"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
-  const cRow = (x, i) => `<div class="subrow" style="grid-template-columns:140px 1fr 70px 36px"><select name="ct">${optList(CONTACTS, x.type)}</select><input type="text" name="cv" value="${esc(x.value)}" placeholder="帳號、ID 或信箱">
+  const sRow = (s) => `<div class="subrow"><select name="sp">${optListT(PLATFORMS, s.platform)}</select><input type="text" name="su" value="${esc(s.url)}" placeholder="網址或帳號"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
+  const cRow = (x, i) => `<div class="subrow" style="grid-template-columns:140px 1fr 70px 36px"><select name="ct">${optListT(CONTACTS, x.type)}</select><input type="text" name="cv" value="${esc(x.value)}" placeholder="帳號、ID 或信箱">
     <label class="chk sub"><input type="radio" name="cprimary" value="${i}" ${x.primary ? 'checked' : ''}> 主要</label><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
   openModal(`<h2>${isNew ? '新增委託人' : '編輯委託人'}</h2>
   <form class="fgrid mt">
@@ -1193,7 +1298,7 @@ function formClient(cl) {
     <div class="f full"><span>社群連結</span><div data-rows="s">${socials.map(sRow).join('')}</div><button type="button" class="btn sm" data-addrow="s" style="width:max-content">＋ 新增社群</button></div>
     <div class="f full"><span>聯繫管道</span><div data-rows="c">${contacts.map(cRow).join('')}</div><button type="button" class="btn sm" data-addrow="c" style="width:max-content">＋ 新增聯繫方式</button></div>
     <label class="f full">回覆時段<input type="text" name="replyTime" value="${esc(cl.replyTime)}" placeholder="例：平日晚上"></label>
-    ${CLIENT() ? `<label class="f">接單狀態<select name="openStatus"><option value="">（未填）</option>${optList(['開放接單', '暫停接單', '只接熟客'], cl.openStatus || '')}</select></label><span></span>
+    ${CLIENT() ? `<label class="f">接單狀態<select name="openStatus"><option value="">（未填）</option>${optListT(['開放接單', '暫停接單', '只接熟客'], cl.openStatus || '')}</select></label><span></span>
     <label class="f">排單頁網址<input type="url" name="queueUrl" value="${esc(cl.queueUrl)}" placeholder="https://"></label>
     <label class="f">價目表網址<input type="url" name="priceUrl" value="${esc(cl.priceUrl)}" placeholder="https://"></label>
     <label class="f full">委託須知<textarea name="terms" placeholder="例：訂金 50%，草稿後不退款；修改 3 次內免費">${esc(cl.terms)}</textarea></label>
@@ -1275,7 +1380,7 @@ function formPayment(c, p) {
     <label class="f">收款帳戶<select name="account"><option value="">（未指定）</option>${S.db.settings.payAccounts.map((a) => `<option value="${a.id}"${a.id === p.account ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
       ${S.db.settings.payAccounts.length ? '' : '<span class="hint">到「設定與備份 › 收款帳戶」新增後就能選</span>'}</label>
     <label class="f">付款人／轉帳後五碼<input type="text" name="payer" value="${esc(p.payer)}" list="payer-dl" placeholder="${CLIENT() ? '例：郵局 末五碼 12345（繪師資料卡填了就能直接選）' : '對帳用，例：王小明、末五碼 12345'}"><datalist id="payer-dl">${artistPay.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
-    <div class="f"><span>匯款截圖</span><div class="row"><button type="button" class="btn sm" data-pickproof>選擇圖片</button><span class="sub" data-proofname>${esc(proof ? proof.name : '未附')}</span></div></div>
+    <div class="f"><span>匯款截圖</span><div class="row"><button type="button" class="btn sm" data-pickproof>選擇圖片</button><span class="sub" data-proofname>${escT(proof ? proof.name : '未附')}</span></div></div>
     <label class="f full">備註<textarea name="note" placeholder="例：分兩次匯、平台手續費 10%、對方用公司名義付款">${esc(p.note)}</textarea></label>
     <div class="foot full">${!isNew ? '<button type="button" class="btn danger" data-delpay style="margin-right:auto">刪除這筆</button>' : ''}<button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
   </form>`, {
@@ -1315,7 +1420,8 @@ function formPayment(c, p) {
 
 function setupWizard() {
   const set = S.db.settings;
-  openModal(`<h2>歡迎使用繪師委託帳本</h2>
+  openModal(`<div class="seg" role="group" aria-label="語言 Language" style="max-width:260px;margin-bottom:10px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-wz="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
+  <h2>歡迎使用繪師委託帳本</h2>
   <p class="sub" style="line-height:1.7">先花一分鐘設定幾個項目，之後都可以在「設定與備份」修改。</p>
   <form class="col mt" style="gap:16px">
     <div class="f"><span>你主要用來記什麼？（兩本帳分開存，之後隨時可以在左上角切換）</span>
@@ -1335,13 +1441,14 @@ function setupWizard() {
       root.querySelectorAll('input[name=book]').forEach((r) => r.addEventListener('change', showArtist)); showArtist();
       root.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-wz]'); if (!b) return;
+      if (b.dataset.wz === 'lang') { await setLangUi(b.dataset.v, true); S.modal = null; setupWizard(); return; }
       if (b.dataset.wz === 'backup') {
         const r = await api.addBackupFolder();
         if (r && r.error) toast(r.error);
         else if (r) {
           const fresh = await api.getDb();
           S.db.settings.backupFolders = fresh.settings.backupFolders;
-          root.querySelector('[data-wz-bk]').textContent = `已設定 ${S.db.settings.backupFolders.length} 個`;
+          root.querySelector('[data-wz-bk]').textContent = tr(`已設定 ${S.db.settings.backupFolders.length} 個`);
         }
       }
       if (b.dataset.wz === 'later') {
@@ -1562,12 +1669,12 @@ function formMyCard() {
   const p = myProfile(), artist = !CLIENT();
   const socials = p.socials.length ? p.socials : [{ platform: 'X', url: '' }];
   const contacts = p.contacts.length ? p.contacts : [{ type: 'Discord', value: '' }];
-  const sRow = (s) => `<div class="subrow"><select name="sp">${optList(PLATFORMS, s.platform)}</select><input type="text" name="su" value="${esc(s.url)}" placeholder="https:// 網址"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
-  const cRow = (x) => `<div class="subrow"><select name="ct">${optList(CONTACTS, x.type)}</select><input type="text" name="cv" value="${esc(x.value)}" placeholder="帳號、ID 或信箱"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
+  const sRow = (s) => `<div class="subrow"><select name="sp">${optListT(PLATFORMS, s.platform)}</select><input type="text" name="su" value="${esc(s.url)}" placeholder="https:// 網址"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
+  const cRow = (x) => `<div class="subrow"><select name="ct">${optListT(CONTACTS, x.type)}</select><input type="text" name="cv" value="${esc(x.value)}" placeholder="帳號、ID 或信箱"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
   openModal(`<h2>編輯我的資料卡</h2>
   <form class="fgrid mt">
     <label class="f">顯示名稱<input type="text" name="nickname" value="${esc(p.nickname)}" maxlength="60" required></label>
-    ${artist ? `<label class="f">接單狀態<select name="openStatus"><option value="">（不顯示）</option>${optList(['開放接單', '暫停接單', '只接熟客'], p.openStatus)}</select></label>` : '<span></span>'}
+    ${artist ? `<label class="f">接單狀態<select name="openStatus"><option value="">（不顯示）</option>${optListT(['開放接單', '暫停接單', '只接熟客'], p.openStatus)}</select></label>` : '<span></span>'}
     <label class="f full">一句話介紹<textarea name="intro" maxlength="200" placeholder="${artist ? '例：擅長日系厚塗、VTuber 立繪，接急件' : '例：VTuber，喜歡可愛風格，常委託頭像和表符'}">${esc(p.intro)}</textarea></label>
     ${artist ? `<label class="f full">接的委託（用逗號分隔）<input type="text" name="types" value="${esc(p.types.join(', '))}"></label>
     <label class="f">排單頁網址<input type="text" inputmode="url" name="queueUrl" value="${esc(p.queueUrl)}" placeholder="https://"></label>
@@ -1651,7 +1758,18 @@ function newCaseKey() {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 const scriptUrl = () => ((S.cloud && S.cloud.effective && S.cloud.effective.url) || S.db.settings.sync.url || '');
-const CASE_HELP = (other) => `<details class="casehelp"><summary>共享個案怎麼用？</summary>
+const CASE_HELP_EN = (other) => `<details class="casehelp"><summary>How do shared cases work?</summary>
+  <ol>
+    <li>Click "Turn on sharing". After it syncs, click "Copy" and send the link to the ${other}.</li>
+    <li><b>If the ${other} only uses a browser</b>: they open the link to see progress, the due date, stage dates and your note, and can leave a message at the bottom of the page. Messages show up in the chat below on your next sync and are added to the contact log.</li>
+    <li><b>If the ${other} also uses ArtistLedger</b>: ask them to click "Join shared case" on the Overview and paste the link. Your progress and due date changes then sync to their ledger, and messages sent here reach both sides. They don't need to set up sync.</li>
+  </ol>
+  <p><b>Visible</b>: commission title, number, your name, progress, due date, stage dates, the note for them and the chat; amount and paid only if checked.<br>
+  <b>Not visible</b>: real names, contact info, private notes, payout accounts, payment details, images and source files, and your other commissions.<br>
+  Anyone with the link can see it, so send it only to that person. After "Stop sharing", the link stops working.</p>
+  <p>Before first use: on "Google Sheets Sync", click "Copy sync script", replace everything in Apps Script, then redeploy via "Deploy › Manage deployments › Edit › Version: New version". "Who has access" must be "Anyone".</p>
+</details>`;
+const CASE_HELP = (other) => EN() ? CASE_HELP_EN(other === '繪師' ? 'artist' : 'client') : `<details class="casehelp"><summary>共享個案怎麼用？</summary>
   <ol>
     <li>按「開啟共享」，同步完成後按「複製」，把網址傳給${other}。</li>
     <li><b>${other}只用瀏覽器</b>：打開網址就能看進度、交稿日、階段日期和你寫的備註，也能在網頁最下面留言。留言會在你下次同步時出現在下方的對話裡，也會記進聯繫紀錄。</li>
@@ -1673,7 +1791,7 @@ function casePanel(c) {
   if (fo) {
     const d = c.followData;
     return `<section class="panel col"><div class="between"><h2>共享個案（雙方同步）</h2><button class="btn sm ghost" data-act="caseUnfollow" data-id="${c.id}">停止追蹤</button></div>
-      ${fo.error ? `<div class="badc">${esc(fo.error)}</div>` : ''}
+      ${fo.error ? `<div class="badc">${escT(fo.error)}</div>` : ''}
       ${d ? `<div class="sub">${esc(d.owner || other)} 分享的進度${d.updated ? `｜更新於 ${esc(d.updated.slice(5, 16).replace('T', ' '))}` : ''}</div>
         <div><b>${d.closed ? '已結案' : esc(d.stages[d.stage] || '')}</b>${d.deadline ? `｜交稿日 ${esc(d.deadline)}` : ''}</div>
         ${d.pay ? `<div class="sub">金額 ${esc(d.pay.currency)} ${amt(d.pay.price)}｜已付 ${esc(d.pay.currency)} ${amt(d.pay.paid)}</div>` : ''}
@@ -1684,7 +1802,7 @@ function casePanel(c) {
   }
   if (!sh || !sh.on) {
     return `<section class="panel col"><h2>共享個案頁</h2>
-      <p class="hint" style="margin:0">產生一個網址傳給${other}。${other}用瀏覽器打開就能看這一單的進度、交稿日和你寫的備註，也能直接留言；${other}如果也用繪師委託帳本，貼上網址就能雙方同步。</p>
+      <p class="hint" style="margin:0">${EN() ? `Create a link to send to ${CLIENT() ? 'the artist' : 'the client'}. They can open it in a browser to see this commission’s progress, due date and your note, and leave a message. If they also use ArtistLedger, pasting the link turns on two-way sync.` : `產生一個網址傳給${other}。${other}用瀏覽器打開就能看這一單的進度、交稿日和你寫的備註，也能直接留言；${other}如果也用繪師委託帳本，貼上網址就能雙方同步。`}</p>
       ${CASE_HELP(other)}
       ${scriptUrl() ? `<button class="btn" data-act="caseShare" data-id="${c.id}">開啟共享</button>` : `<div class="sub">要先在「<a href="#/sync">Google 表格同步</a>」設定好你的 Apps Script。</div>`}
       ${thread.length ? convo : ''}</section>`;
@@ -1797,6 +1915,126 @@ async function scanQr() {
   });
 }
 
+// ───────── 排程：單純記事與場次活動 ─────────
+const evOf = (id) => (S.db.events || []).find((e) => e.id === id);
+const EV_FMT = [['size', '尺寸', '例：A4、B5、182×257 mm'], ['dpi', '解析度', '例：350 dpi'], ['bleed', '出血', '例：四邊各 3 mm'], ['color', '色彩模式', '例：CMYK'], ['fileType', '檔案格式', '例：PSD、TIFF、PDF/X-1a']];
+const evRange = (e) => (e.endDate && e.endDate !== e.date ? `${md(e.date)}～${md(e.endDate)}` : e.date ? `${md(e.date)}（${wk(e.date)}）` : '未定日期');
+function evLeftTxt(dateStr) {
+  const l = M.daysLeft(dateStr);
+  if (l === null) return { txt: '', cls: '' };
+  if (l < 0) return { txt: `已過 ${-l} 天`, cls: 'badc' };
+  if (l === 0) return { txt: '今天', cls: 'warnc' };
+  return { txt: `剩 ${l} 天`, cls: l <= 3 ? 'warnc' : '' };
+}
+// 行事曆下方的清單
+function eventList() {
+  const f = S.view.evFilter || 'all', showPast = !!S.view.evPast, today = M.today();
+  const list = (S.db.events || []).filter((e) => (f === 'all' || e.kind === f) && (showPast || !e.done && (!e.date || (e.endDate || e.date) >= today || (e.submitBy && !e.submitted))))
+;
+  const sortKey = (e) => [e.submitBy && !e.submitted ? e.submitBy : '', e.date || '9999'].filter(Boolean).sort()[0];
+  list.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  return `<section class="panel mt col">
+    <div class="between"><h2>活動與記事</h2><div class="row">
+      <div class="seg" role="group" aria-label="篩選">${[['all', '全部'], ['event', '場次活動'], ['note', '記事']].map(([k, v]) => `<button type="button" data-act="evFilter" data-v="${k}" class="${f === k ? 'on' : ''}" aria-pressed="${f === k}">${v}</button>`).join('')}</div>
+      <label class="chk"><input type="checkbox" data-chg="evPast" ${showPast ? 'checked' : ''}> 顯示已結束</label></div></div>
+    ${list.map((e) => {
+      const sb = e.kind === 'event' && e.submitBy ? evLeftTxt(e.submitBy) : null;
+      return `<div class="evrow ${e.done ? 'done' : ''}">
+        <button class="evmain" data-act="evOpen" data-id="${e.id}">
+          <span class="evtag ${e.kind}">${e.kind === 'event' ? '活動' : '記事'}</span>
+          <span class="evtitle">${PV() ? '（隱私模式）' : esc(e.title || '（未命名）')}</span>
+          <span class="sub">${evRange(e)}${e.time ? ` ${esc(e.time)}` : ''}${e.kind === 'event' && e.place && !PV() ? `｜${esc(e.place)}` : ''}${e.booth && !PV() ? `｜攤位 ${esc(e.booth)}` : ''}</span>
+          ${sb ? `<span class="sub">送稿截止 ${md(e.submitBy)}　${e.submitted ? '<span style="color:var(--ok)">✓ 已送稿</span>' : `<span class="${sb.cls}">${sb.txt}</span>`}</span>` : ''}
+        </button>
+        ${e.kind === 'event' && e.submitBy ? `<label class="chk sub"><input type="checkbox" data-chg="evSubmitted" data-id="${e.id}" ${e.submitted ? 'checked' : ''}> 已送稿</label>` : ''}
+        <label class="chk sub"><input type="checkbox" data-chg="evDone" data-id="${e.id}" ${e.done ? 'checked' : ''}> ${e.kind === 'event' ? '已結束' : '完成'}</label>
+      </div>`;
+    }).join('') || '<div class="sub">還沒有記事或活動。按上面的「＋ 記事」或「＋ 場次活動」新增。</div>'}
+  </section>`;
+}
+// 總覽下方：即將到來的活動、送稿截止、記事
+function eventPanel() {
+  const up = M.upcomingEvents(S.db).slice(0, 6);
+  if (!up.length) return '';
+  return `<section class="panel mt"><div class="between"><h2>排程：活動與記事</h2><a href="#/calendar" class="sub">看行事曆 →</a></div><div class="mt">${up.map((x) => {
+    const lt = evLeftTxt(x.date);
+    const what = x.what === 'submit' ? '送稿截止' : x.what === 'start' ? '活動' : '記事';
+    return `<a class="between plist" href="#" data-act="evOpen" data-id="${x.e.id}"><span><span class="evtag ${x.e.kind}">${what}</span> ${PV() ? '（隱私模式）' : esc(x.e.title)}</span><span class="${lt.cls}">${md(x.date)}・${lt.txt}</span></a>`;
+  }).join('')}</div></section>`;
+}
+
+function formEvent(e, kind, date) {
+  const isNew = !e;
+  e = e || M.normEvent({ kind: kind || 'note', date: date || '' });
+  const ev = e.kind === 'event';
+  const comms = S.db.commissions.filter((c) => !c.closed || e.commissionIds.includes(c.id));
+  openModal(`<h2>${isNew ? (ev ? '新增場次活動' : '新增記事') : (ev ? '場次活動' : '記事')}</h2>
+  <form class="fgrid mt">
+    <label class="f full">${ev ? '活動名稱' : '標題'}<input type="text" name="title" value="${esc(e.title)}" required maxlength="120" placeholder="${ev ? '例：FF43 開拓動漫祭、創作市集' : '例：寄出明信片、買新的繪圖板筆尖'}"></label>
+    <label class="f">${ev ? '活動開始日' : '日期'}<input type="date" name="date" value="${esc(e.date)}"></label>
+    ${ev ? `<label class="f">活動結束日（一天就留空）<input type="date" name="endDate" value="${esc(e.endDate)}"></label>
+    <label class="f">活動時間<input type="text" name="time" value="${esc(e.time)}" placeholder="例：10:00–17:00"></label>
+    <label class="f">場地<input type="text" name="place" value="${esc(e.place)}" placeholder="例：台大體育館"></label>
+    <label class="f">攤位編號<input type="text" name="booth" value="${esc(e.booth)}" placeholder="例：A12"></label>
+    <span></span>
+    <label class="f">送稿截止日<input type="date" name="submitBy" value="${esc(e.submitBy)}"></label>
+    <label class="chk" style="align-self:end"><input type="checkbox" name="submitted" ${e.submitted ? 'checked' : ''}> 已送稿</label>
+    <h3 class="full fh">廠商資訊</h3>
+    <label class="f">廠商名稱<input type="text" name="vName" value="${esc(e.vendor.name)}" placeholder="例：○○印刷、主辦單位"></label>
+    <label class="f">聯絡方式<input type="text" name="vContact" value="${esc(e.vendor.contact)}" placeholder="例：窗口 王小姐、LINE、Email"></label>
+    <label class="f full">網址（送稿說明、報名頁）<input type="text" inputmode="url" name="vUrl" value="${esc(e.vendor.url)}" placeholder="https://"></label>
+    <h3 class="full fh">格式備註</h3>
+    ${EV_FMT.map(([k, n, ph]) => `<label class="f">${n}<input type="text" name="fmt_${k}" value="${esc(e.format[k])}" placeholder="${ph}"></label>`).join('')}
+    <span></span>
+    <label class="f full">其他格式要求<textarea name="fmt_other" placeholder="例：文字轉外框、黑色用 K100、檔名「攤位號_作品名」">${esc(e.format.other)}</textarea></label>
+    ${comms.length ? `<div class="f full"><span>相關委託（例如場刊稿、周邊委託）</span><div class="evcomms">${comms.map((c) => `<label class="chk"><input type="checkbox" name="cids" value="${c.id}" ${e.commissionIds.includes(c.id) ? 'checked' : ''}> ${esc(c.title || c.type)}・${esc(nickOf(clientOf(c)))}</label>`).join('')}</div></div>` : ''}` : `
+    <label class="chk" style="align-self:end"><input type="checkbox" name="remind" ${e.remind ? 'checked' : ''}> 當天提醒我</label>`}
+    <label class="f full">${ev ? '其他備註' : '內容'}<textarea name="notes" rows="${ev ? 3 : 5}">${esc(e.notes)}</textarea></label>
+    ${ev ? '<p class="hint full" style="margin:0">送稿截止日會照「設定與備份 › 提前幾天跳通知」提醒，活動前一天也會提醒。</p>' : ''}
+    <div class="foot full">
+      ${isNew ? '' : `<button type="button" class="btn danger" data-evdel>刪除</button>${ev ? '<button type="button" class="btn" data-evdup title="下次參加同一個活動時，複製格式與廠商資訊">複製成新活動</button>' : ''}<span class="grow"></span>`}
+      <button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">${isNew ? '建立' : '儲存'}</button></div>
+  </form>`, {
+    onOpen: (root) => {
+      const del = root.querySelector('[data-evdel]');
+      if (del) del.addEventListener('click', async () => {
+        if (!confirm(`「${e.title}」會從排程裡刪除，確定嗎？`)) return;
+        S.db.events = S.db.events.filter((x) => x.id !== e.id); S.modal = null; await commit('已刪除');
+      });
+      const dup = root.querySelector('[data-evdup]');
+      if (dup) dup.addEventListener('click', () => {
+        const copy = M.normEvent(JSON.parse(JSON.stringify(e)));
+        Object.assign(copy, { id: '', date: '', endDate: '', submitBy: '', submitted: false, done: false, booth: '', commissionIds: [] });
+        closeModal(true); formEvent(null, 'event'); // 先開空白表單再填入
+        const f = $('#modal-root form');
+        f.title.value = e.title; f.time.value = e.time; f.place.value = e.place;
+        f.vName.value = e.vendor.name; f.vContact.value = e.vendor.contact; f.vUrl.value = e.vendor.url; f.notes.value = e.notes;
+        for (const [k] of EV_FMT) f['fmt_' + k].value = e.format[k];
+        f.fmt_other.value = e.format.other;
+        toast('已複製格式與廠商資訊，填上新的日期就好');
+      });
+    },
+    onSubmit: async (fd) => {
+      const g = (k) => String(fd.get(k) || '').trim();
+      const fixUrl = (u) => (!u || /^https?:\/\//i.test(u) ? u : 'https://' + u.replace(/^\/+/, ''));
+      const data = { title: g('title'), date: g('date'), notes: String(fd.get('notes') || '') };
+      if (!data.title) { toast('請填標題'); return false; }
+      if (ev) {
+        Object.assign(data, {
+          endDate: g('endDate') && g('endDate') >= data.date ? g('endDate') : '', time: g('time'), place: g('place'), booth: g('booth'),
+          submitBy: g('submitBy'), submitted: !!fd.get('submitted'),
+          vendor: { name: g('vName'), contact: g('vContact'), url: fixUrl(g('vUrl')) },
+          format: Object.assign({}, ...EV_FMT.map(([k]) => ({ [k]: g('fmt_' + k) })), { other: String(fd.get('fmt_other') || '') }),
+          commissionIds: fd.getAll('cids').map(String)
+        });
+      } else data.remind = !!fd.get('remind');
+      if (isNew) { S.db.events = S.db.events || []; S.db.events.push(Object.assign(e, data, { id: uid(), createdAt: M.today() })); } else Object.assign(e, data);
+      S.modal = null;
+      await commit(isNew ? '已加入排程' : '已儲存');
+    }
+  });
+}
+
 // ───────── 泡泡標籤編輯（委託類型、款項來源）─────────
 const CHIP_LISTS = {
   commissionTypes: { rename: (from, to) => S.db.commissions.forEach((c) => { if (c.type === from) { c.type = to; touch(c); } }) },
@@ -1859,6 +2097,9 @@ const A = {
   openClient: (el) => go(`#/client/${el.dataset.id}`),
   zoom: (el) => { try { localStorage.setItem('al-zoom', el.dataset.v); } catch (e) { /* 忽略 */ } applyZoom(); render(); },
   cardEdit: () => formMyCard(),
+  evNew: (el) => formEvent(null, el.dataset.kind, el.dataset.date || ''),
+  evOpen: (el) => { const e = evOf(el.dataset.id); if (e) formEvent(e); },
+  evFilter: (el) => { S.view.evFilter = el.dataset.v; render(); },
   qrShow: () => { S.qrShow = true; render(); clearTimeout(S.qrTimer); S.qrTimer = setTimeout(() => { S.qrShow = false; render(); }, 120000); },
   qrHide: () => { S.qrShow = false; clearTimeout(S.qrTimer); render(); },
   qrScan: () => scanQr(),
@@ -1888,6 +2129,7 @@ const A = {
   ceAdd: (el) => chipInput(el, el.dataset.key, -1),
   ceDel: async (el) => { const list = S.db.settings[el.dataset.key]; const [old] = list.splice(Number(el.dataset.i), 1); await commit(`已刪除「${old}」`); },
   gcols: (el) => { try { localStorage.setItem('al-gcols', el.dataset.v); } catch (e) { /* 忽略 */ } render(); },
+  lang: (el) => setLangUi(el.dataset.v),
   theme: (el) => { try { localStorage.setItem('al-theme', el.dataset.v); } catch (e) { /* 忽略 */ } applyTheme(); render(); },
   ctag: (el) => { S.view.ctag = S.view.ctag === el.dataset.tag ? '' : el.dataset.tag; render(); },
   ctagGo: (el) => { S.view.ctag = el.dataset.tag; S.view.q = ''; go('#/clients'); },
@@ -2093,6 +2335,9 @@ const A = {
 
 // 欄位變更
 const C = {
+  evPast: (el) => { S.view.evPast = el.checked; render(); },
+  evDone: async (el) => { const e = evOf(el.dataset.id); if (!e) return; e.done = el.checked; await commit(); },
+  evSubmitted: async (el) => { const e = evOf(el.dataset.id); if (!e) return; e.submitted = el.checked; await commit(el.checked ? '已標記送稿' : ''); },
   caseNote: async (el) => { const c = comm(el.dataset.id); c.share.note = el.value.slice(0, 3000); touch(c); await commit('已儲存，同步後對方就會看到'); },
   casePay: async (el) => { const c = comm(el.dataset.id); c.share.showPay = el.checked; touch(c); await commit(); },
   tpl: async (el) => {
@@ -2306,6 +2551,7 @@ window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; re
   api.onSyncState((s) => { S.syncRunning = s.running; if (!S.modal) sideStatus(); });
   api.onBackupState((s) => { S.backupRunning = s.running; if (!S.modal) sideStatus(); });
   if (!location.hash) history.replaceState(null, '', '#/overview');
+  applyLang();
   render();
   if (!S.db.settings.setupDone) setupWizard();
 })();

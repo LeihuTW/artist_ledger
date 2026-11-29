@@ -2,6 +2,7 @@
 'use strict';
 // 公開排單網頁：從資料產生一個獨立的 HTML（清單＋看板兩種檢視），匯出檔案與 Google Apps Script 共用
 const M = (typeof module !== 'undefined' && module.exports) ? require('./model') : window.Model;
+const I18N = (typeof module !== 'undefined' && module.exports) ? require('./i18n') : window.I18N;
 
 const GROUP_NAME = { prep: '準備中', work: '製作中', done: '已交付' };
 
@@ -26,7 +27,7 @@ function buildData(db, now) {
       item: anon ? (c.type || '委託') : (c.title || c.type || '委託'),
       stage: delivered ? '已交付' : st.name,
       stageId: delivered ? '__done' : st.id,
-      idx, group: delivered ? 'done' : st.group,
+      idx, group: delivered ? 'done' : st.group, anon, delivered,
       due: delivered ? (c.closedAt || '') : (c.deadline || ''),
       start: c.startDate || '',
       note: c.publicNote || ''
@@ -54,7 +55,19 @@ function maskName(s) {
   return s.length <= 1 ? s + '○' : s[0] + '○'.repeat(Math.min(3, s.length - 1));
 }
 
-const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 使用者內容用記號包起來，英文介面時只翻譯固定文字
+const P0 = '\uE000', P1 = '\uE001';
+const esc0 = (v) => String(v ?? '').replace(/[&<>"'\uE000\uE001]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\uE000': '', '\uE001': '' }[c]));
+const esc = (v) => P0 + esc0(v) + P1;
+function finalize(html) {
+  if (!I18N || !I18N.on()) return html.replace(/[\uE000\uE001]/g, '');
+  const out = html.split(P0).map((part, i) => {
+    if (!i) return I18N.mark(part);
+    const j = part.indexOf(P1);
+    return j < 0 ? part : part.slice(0, j) + I18N.mark(part.slice(j + 1));
+  }).join('');
+  return I18N.finish(out).replace('<html lang="zh-Hant-TW">', '<html lang="en">');
+}
 const md = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(d || ''); return m ? `${Number(m[1])}/${Number(m[2])}` : ''; };
 
 function bar(d, it) {
@@ -70,9 +83,9 @@ function bar(d, it) {
 function card(d, it) {
   const due = it.group === 'done' ? (it.due ? `${md(it.due)} 交付` : '') : (it.due ? `預計 ${md(it.due)}` : '時間未定');
   return `<li class="card g-${it.group}">
-    <div class="who"><b>${esc(it.who)}</b><span>${esc(it.item)}</span></div>
+    <div class="who"><b>${it.anon ? esc0(it.who) : esc(it.who)}</b><span>${esc(it.item)}</span></div>
     ${bar(d, it)}
-    <div class="meta"><span class="st">${esc(it.stage)}</span><span>${esc(due)}</span></div>
+    <div class="meta"><span class="st">${it.delivered ? esc0(it.stage) : esc(it.stage)}</span><span>${esc0(due)}</span></div>
     ${it.note ? `<p class="note">${esc(it.note)}</p>` : ''}
   </li>`;
 }
@@ -86,7 +99,7 @@ function renderHtml(d) {
   }).join('') || '<p class="empty">目前沒有委託</p>';
   const board = `<div class="board">${d.columns.map((col, i) => {
     const its = d.items.filter((x) => col.id === 'prep' ? x.group === 'prep' : x.stageId === col.id);
-    return `<section class="col c${i % 5}${col.id === '__done' ? ' cdone' : ''}"><h2>${esc(col.name)}<em>${its.length}</em></h2><ul class="cards">${its.map((it) => card(d, it)).join('') || '<li class="none">—</li>'}</ul></section>`;
+    return `<section class="col c${i % 5}${col.id === '__done' ? ' cdone' : ''}"><h2>${col.id === '__done' || col.id === 'prep' ? esc0(col.name) : esc(col.name)}<em>${its.length}</em></h2><ul class="cards">${its.map((it) => card(d, it)).join('') || '<li class="none">—</li>'}</ul></section>`;
   }).join('')}</div>`;
   return `<!doctype html>
 <html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -150,6 +163,6 @@ document.querySelectorAll('.tabs button').forEach(function(b){b.addEventListener
 </body></html>`;
 }
 
-const API = { buildData, renderHtml, render: (db, now) => renderHtml(buildData(db, now)) };
+const API = { buildData, renderHtml: (d) => finalize(renderHtml(d)), render: (db, now) => finalize(renderHtml(buildData(db, now))) };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.PublicPage = API;
 })();
