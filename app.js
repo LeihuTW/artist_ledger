@@ -345,11 +345,20 @@ const SLOTS = {
   finals: { kind: 'finals', images: true, list: (id) => comm(id).finals },
   source: { kind: 'source', images: false, list: (id) => comm(id).sourceFiles },
   clientRefs: { kind: 'refs', images: true, list: (id) => client(id).refs },
+  recFiles: { kind: 'records', images: true, list: (id) => { const x = recOf(id); return x ? x.r.files : []; } },
+  recDraft: { kind: 'records', images: true, list: () => (S.recDraft ? S.recDraft.files : []) },
   proof: { kind: 'proof', images: true, list: () => [] }
 };
 
 async function addFiles(slot, owner, refs) {
   if (!refs.length) return;
+  // 委託記錄的編輯視窗：先放進草稿，按儲存才寫進資料
+  if (slot === 'recDraft') {
+    if (!S.recDraft) { refs.forEach((f) => api.trashFile(f.file)); return; }
+    S.recDraft.files.push(...refs); S.recDraft.added.push(...refs);
+    if (S.modal) S.modal.dirty = true;
+    refreshRecFiles(); return;
+  }
   if (slot === 'rev') {
     const c = comm(owner);
     for (const f of refs) {
@@ -703,6 +712,7 @@ function vClient(id) {
         <div class="row"><button class="btn" data-act="editClient" data-id="${cl.id}">編輯資料</button><button class="btn pri" data-act="newCommissionFor" data-id="${cl.id}">＋ 為他新增委託</button>
           <span class="grow"></span><button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
       </section>
+      ${CLIENT() ? recPanel(cl, cs) : ''}
       <section class="panel">
         <h2>聯繫簡易紀錄</h2>
         <form class="col mt" data-form="addLog" data-owner="${cl.id}" style="gap:8px">
@@ -722,15 +732,105 @@ function vClient(id) {
       <section class="panel"><h2>完成作品</h2>
         <div class="thumbs mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
           <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>
-      <section class="panel"><h2>委託歷史</h2>
+      ${CLIENT() ? '' : `<section class="panel"><h2>委託歷史</h2>
         <div class="scroll-x mt"><table class="t" style="min-width:560px"><thead><tr><th>編號</th><th>項目</th><th>金額</th><th>狀態</th><th>死線／交付</th></tr></thead><tbody>
         ${cs.map((c) => `<tr class="click" data-act="openC" data-id="${c.id}"><td>${esc(c.code)}</td><td>${esc(c.title)}</td><td>${money(c.price)}</td>
           <td>${c.closed ? '<span style="color:var(--ok)">結案</span>' : `<span class="warnc">${esc(M.stageOf(S.db, c).name)}</span>`}</td><td>${esc(c.closed ? (c.closedAt || '') : (c.deadline || '未定'))}</td></tr>`).join('') || '<tr><td colspan="5" class="sub">還沒有委託</td></tr>'}
         </tbody></table></div>
-        <div class="sub mt">累計委託 ${cs.length} 件｜累計金額 ${money(total)}${CLIENT() ? `｜已付 ${money(cs.reduce((a, c) => a + M.paidTotal(c), 0))}｜還沒付 ${money(cs.filter((c) => !c.closed).reduce((a, c) => a + M.unpaid(c), 0))}` : ''}</div></section>
+        <div class="sub mt">累計委託 ${cs.length} 件｜累計金額 ${money(total)}</div></section>`}
     </div>
   </div>`;
 }
+
+// ───────── 委託記錄（委託者帳的繪師資料）─────────
+// 帳本裡的委託和自己手動記的委託合在一起，依時間排；手動記錄的圖面以原檔保存（兼作備份）
+function recOf(id) {
+  for (const cl of S.db.clients) { const r = (cl.records || []).find((x) => x.id === id); if (r) return { cl, r }; }
+  return null;
+}
+// 檔案在電腦上的完整位置
+function fileWhere(f) {
+  if (WEB()) return '';
+  const win = S.info && S.info.platform === 'win32', sep = win ? '\\' : '/';
+  return String((S.info && S.info.dataDir) || '').replace(/[\\/]+$/, '') + sep + String(f.file).split('/').join(sep);
+}
+function recThumb(f, slot, owner) {
+  return `<button class="recimg" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>`;
+}
+function recPanel(cl, cs) {
+  const items = [
+    ...cs.map((c) => ({ k: 'c', date: c.startDate || '', c })),
+    ...(cl.records || []).map((r) => ({ k: 'r', date: r.date || '', r }))
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const total = cs.reduce((a, c) => a + (Number(c.price) || 0), 0) + (cl.records || []).reduce((a, r) => a + (Number(r.fee) || 0), 0);
+  const row = (it) => {
+    if (it.k === 'c') {
+      const c = it.c;
+      const st = c.closed ? '<span style="color:var(--ok)">結案</span>' : `<span class="warnc">${esc(M.stageOf(S.db, c).name)}</span>`;
+      return `<div class="rec">
+        <div class="between" style="flex-wrap:nowrap"><span class="sub">${esc(c.startDate || '日期未填')}</span><b class="recfee">${money(c.price)}</b></div>
+         <button type="button" class="rect reclink" data-act="openC" data-id="${c.id}">${esc(c.title)} ›</button>
+        <div class="sub" style="font-size:12.5px"><span class="tag" style="font-size:11.5px;padding:1px 8px">帳本委託</span> ${esc(c.code)}｜${st}｜已付 ${money(M.paidTotal(c))}</div>
+        ${c.finals.length ? `<div class="recimgs">${c.finals.map((f) => recThumb(f, 'finals', c.id)).join('')}</div>` : ''}
+      </div>`;
+    }
+    const r = it.r;
+    return `<div class="rec">
+      <div class="between" style="flex-wrap:nowrap"><span class="sub">${esc(r.date || '日期未填')}</span><b class="recfee">${money(r.fee)}</b></div>
+      <div class="rect">${esc(r.title || '（未命名）')}</div>
+      ${r.note ? `<div class="sub" style="font-size:13px;white-space:pre-wrap">${PV() ? '（隱私模式中不顯示）' : esc(r.note)}</div>` : ''}
+      ${r.files.length ? `<div class="recimgs">${r.files.map((f) => recThumb(f, 'recFiles', r.id)).join('')}</div>
+        <details class="recwhere"><summary>檔案位置與檔名（${r.files.length}）</summary>${WEB() ? '<div class="sub" style="font-size:12px;padding:4px 0">存在這支手機／這個瀏覽器裡（設定與備份 › 匯出備份檔時會一起帶出）</div>' : ''}${r.files.map((f) => `<div class="recfile"><div><b>${esc(f.name)}</b>${WEB() ? '' : `<div class="mono">${esc(fileWhere(f))}</div>`}</div><button type="button" class="btn sm ghost" data-act="showRecFile" data-rel="${esc(f.file)}">${WEB() ? '下載' : '開啟位置'}</button></div>`).join('')}</details>` : ''}
+      <div class="row" style="gap:2px;justify-content:flex-end"><button class="btn sm ghost" data-act="recEdit" data-id="${r.id}">編輯</button><button class="btn sm ghost danger" data-act="recDel" data-id="${r.id}">刪除</button></div>
+    </div>`;
+  };
+  return `<section class="panel">
+    <div class="between"><h2 style="margin:0">委託記錄</h2><button class="btn pri sm" data-act="recNew" data-id="${cl.id}">＋ 新增</button></div>
+    <div class="sub" style="margin-top:4px">${items.length} 筆｜累計 ${money(total)}${cs.length ? `｜帳本委託還沒付 ${money(cs.filter((c) => !c.closed).reduce((a, c) => a + M.unpaid(c), 0))}` : ''}</div>
+    <div class="col mt" style="gap:10px">${items.map(row).join('') || '<div class="sub">還沒有記錄。按「＋ 新增」記下委託過的時間、圖面和費用；在帳本裡向這位繪師下的委託也會自動列在這裡。</div>'}</div>
+  </section>`;
+}
+function recFilesEdit() {
+  const fs = (S.recDraft && S.recDraft.files) || [];
+  return `${fs.length ? `<div class="recimgs">${fs.map((f) => `<div class="recedit">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="">` : `<span class="file-ico">${esc(extOf(f))}</span>`}<button type="button" class="x" data-recrm="${f.id}" aria-label="移除 ${esc(f.name)}">×</button><span class="fname" title="${esc(f.name)}">${esc(f.name)}</span></div>`).join('')}</div>` : ''}
+    ${dropZone('recDraft', 'draft', '＋ 拖曳圖面到這裡，或點這裡選檔（原檔保存，不壓縮）')}`;
+}
+function formRecord(cl, r) {
+  S.recDraft = { files: r ? r.files.slice() : [], added: [] };
+  openModal(`<h2>${r ? '編輯委託記錄' : '新增委託記錄'}</h2>
+    <form class="col mt" style="gap:12px">
+      <div class="grid2"><label class="f">委託時間<input type="date" name="date" value="${esc((r && r.date) || M.today())}"></label>
+        <label class="f">委託費用<input type="number" name="fee" min="0" step="1" value="${esc(r && r.fee ? r.fee : '')}" placeholder="0"></label></div>
+      <label class="f">項目<input type="text" name="title" required maxlength="80" value="${esc((r && r.title) || '')}" placeholder="例：半身立繪（米可・冬裝）"></label>
+      <label class="f">備註（選填）<textarea name="note" rows="2" maxlength="1000" placeholder="例：含背景、可商用；交稿 11/02">${esc((r && r.note) || '')}</textarea></label>
+      <div class="f"><span>圖面（可放多張：草稿、完稿、設定都行；以原檔保存，也算一份備份）</span><div id="recfiles">${recFilesEdit()}</div></div>
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
+    </form>`, {
+    onOpen: (root) => root.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-recrm]'); if (!b) return;
+      S.recDraft.files = S.recDraft.files.filter((f) => f.id !== b.dataset.recrm);
+      S.modal.dirty = true; refreshRecFiles();
+    }),
+    onClose: () => {
+      // 沒儲存就關掉：這次新加進來的檔案收回 _removed
+      const d = S.recDraft; S.recDraft = null;
+      if (d && !d.saved) d.added.forEach((f) => api.trashFile(f.file));
+    },
+    onSubmit: async (fd) => {
+      const d = S.recDraft;
+      const data = { date: fd.get('date') || '', title: String(fd.get('title') || '').trim(), fee: Math.max(0, Number(fd.get('fee')) || 0), note: String(fd.get('note') || '').trim(), files: d.files };
+      const removed = r ? r.files.filter((f) => !d.files.some((x) => x.id === f.id)) : [];
+      if (r) Object.assign(r, data); else { cl.records = cl.records || []; cl.records.push(Object.assign({ id: uid(), createdAt: M.today() }, data)); }
+      d.saved = true;
+      for (const f of removed) await api.trashFile(f.file);
+      d.added.filter((f) => !d.files.some((x) => x.id === f.id)).forEach((f) => api.trashFile(f.file));
+      S.modal = null;
+      S.recDraft = null;
+      await commit(r ? '已更新委託記錄' : '已新增委託記錄');
+    }
+  });
+}
+function refreshRecFiles() { const el = $('#recfiles'); if (el) el.innerHTML = tr(recFilesEdit()); }
 
 // ───────── 收款紀錄 ─────────
 function vPayments() {
@@ -2832,6 +2932,16 @@ const A = {
   },
 
   pick: (el) => pickInto(el.dataset.slot, el.dataset.owner),
+  recNew: (el) => { const cl = client(el.dataset.id); if (cl) formRecord(cl, null); },
+  recEdit: (el) => { const x = recOf(el.dataset.id); if (x) formRecord(x.cl, x.r); },
+  recDel: async (el) => {
+    const x = recOf(el.dataset.id); if (!x) return;
+    if (!(await confirmBox('刪除這筆委託記錄？', x.r.files.length ? `裡面的 ${x.r.files.length} 個檔案會移到資料夾裡的 _removed，不會立刻消失。` : '', '刪除'))) return;
+    x.cl.records = x.cl.records.filter((r) => r.id !== x.r.id);
+    for (const f of x.r.files) await api.trashFile(f.file);
+    await commit('已刪除委託記錄');
+  },
+  showRecFile: async (el) => { await api.showFile(el.dataset.rel); },
   view: (el) => {
     const list = SLOTS[el.dataset.slot].list(el.dataset.owner);
     const items = list.map((f) => ({ f, title: f.name, note: f.caption ? `註解：${f.caption}` : '' }));

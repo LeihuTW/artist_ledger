@@ -153,11 +153,13 @@ function normalizeDb(db, bookHint) {
 function normClient(c) {
   return Object.assign({
     id: '', name: '', nickname: '', tags: [], socials: [], contacts: [], replyTime: '', notes: '',
-    refs: [], refItems: [], logs: [], createdAt: today(),
+    refs: [], refItems: [], logs: [], records: [], createdAt: today(),
     // 委託者模式的繪師資料卡：排單頁、價目表、委託須知、繪師的收款方式、接單狀態
     queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: ''
   }, c, {
-    tags: arr(c.tags), socials: arr(c.socials), contacts: arr(c.contacts), refs: arr(c.refs), refItems: arr(c.refItems), logs: arr(c.logs), payMethods: arr(c.payMethods)
+    tags: arr(c.tags), socials: arr(c.socials), contacts: arr(c.contacts), refs: arr(c.refs), refItems: arr(c.refItems), logs: arr(c.logs), payMethods: arr(c.payMethods),
+    // 委託記錄（委託者帳）：自己記的委託時間、項目、費用、圖面（原檔保存）
+    records: arr(c.records).filter((r) => r && typeof r === 'object').map((r) => Object.assign({ id: '', date: '', title: '', fee: 0, note: '', files: [] }, r, { files: arr(r && r.files) }))
   });
 }
 
@@ -405,7 +407,7 @@ function nextCode(db, now) {
 function allFileRefs(db) {
   const set = new Set();
   const add = (f) => { if (f && f.file) set.add(f.file); };
-  for (const cl of db.clients) cl.refs.forEach(add);
+  for (const cl of db.clients) { cl.refs.forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); }
   for (const c of db.commissions) {
     c.refs.forEach(add); c.finals.forEach(add); c.sourceFiles.forEach(add);
     c.revisions.forEach((r) => add(r.image));
