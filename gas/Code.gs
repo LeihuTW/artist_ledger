@@ -14,7 +14,13 @@ function doPost(e) {
     if (body.action === 'caseGet') return out_(caseGet_(body.key));
     if (body.action === 'caseReply') return out_(caseReply_(body.key, body.id, body.name, body.text));
     if (!TOKEN || body.token !== TOKEN) return out_({ ok: false, error: '同步密碼不正確，請重新複製腳本貼上並重新部署' });
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    // 雲端硬碟備份不需要鎖住試算表（大檔上傳比較久，不要卡住同步）
+    if (String(body.action || '').indexOf('drive') === 0) return out_(drive_(body));
+    if (body.action === 'info') return out_(info_());
+    if (body.action === 'ocImage') return out_(ocImage_(body));
+    if (body.action === 'ocPage') return out_(ocPage_(body));
+    if (body.action === 'shorten') return out_(shorten_(body.url));
+    var ss = ss_();
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -25,7 +31,7 @@ function doPost(e) {
       (body.sheets || []).forEach(function (sh) { writeSheet_(ss, sh); });
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 4 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 8 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -35,7 +41,8 @@ function doPost(e) {
 function doGet(e) {
   var key = e && e.parameter && e.parameter.c;
   if (key) return casePage_(String(key));
-  var ws = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PAGE_SHEET);
+  if (e && e.parameter && e.parameter.oc) return ocServe_(String(e.parameter.oc) === '2' ? 'artist' : '');
+  var ws = ss_().getSheetByName(PAGE_SHEET);
   var html = '<p style="font-family:sans-serif;padding:40px;text-align:center">排單頁還沒有建立，請在繪師委託帳本按一次「立即同步」。</p>';
   var title = '委託排單';
   if (ws && ws.getLastRow() > 1) {
@@ -46,6 +53,29 @@ function doGet(e) {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
+// 同步用的試算表：腳本是從試算表「擴充功能 › Apps Script」建立的，就用那份試算表；
+// 如果是在 script.google.com 另外建立的獨立腳本（沒有綁定試算表），就自動建立一份並記住
+var SS_NAME = '繪師委託帳本（同步）';
+function ss_() {
+  var ss = null;
+  try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { ss = null; }
+  if (ss) return ss;
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('syncSheetId');
+  if (id) {
+    try { return SpreadsheetApp.openById(id); } catch (e) { /* 被刪掉了就重建 */ }
+  }
+  ss = SpreadsheetApp.create(SS_NAME);
+  props.setProperty('syncSheetId', ss.getId());
+  return ss;
+}
+// 讓程式確認腳本版本、有沒有綁定試算表、雲端硬碟權限有沒有開
+function info_() {
+  var bound = false, drive = true, driveError = '';
+  try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
+  try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
+  return { ok: true, info: 1, ver: 8, bound: bound, drive: drive, driveError: driveError };
+}
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
   var ws = ss.getSheetByName(PAGE_SHEET) || ss.insertSheet(PAGE_SHEET);
@@ -60,10 +90,10 @@ function savePage_(ss, html, title) {
 function bookSheetName_(book) { return '_帳本同步_' + (book === 'client' ? 'client' : 'artist'); }
 function pullBook_(ss, book) {
   var ws = ss.getSheetByName(bookSheetName_(book));
-  if (!ws || ws.getLastRow() < 2) return { ok: true, ver: 0, data: null, scriptVer: 4 };
+  if (!ws || ws.getLastRow() < 2) return { ok: true, ver: 0, data: null, scriptVer: 6 };
   var ver = Number(ws.getRange(1, 1).getValue()) || 0;
   var json = ws.getRange(2, 1, ws.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }).join('');
-  return { ok: true, ver: ver, data: json ? JSON.parse(json) : null, scriptVer: 4 };
+  return { ok: true, ver: ver, data: json ? JSON.parse(json) : null, scriptVer: 6 };
 }
 function pushBook_(ss, book, baseVer, data) {
   var name = bookSheetName_(book);
@@ -115,8 +145,8 @@ function out_(obj) {
 // ───────── 共享個案頁 ─────────
 var CASE_SHEET = '_共享個案', REPLY_SHEET = '_個案留言';
 var KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
-function caseSheet_() { var ss = SpreadsheetApp.getActiveSpreadsheet(); var ws = ss.getSheetByName(CASE_SHEET); if (!ws) { ws = ss.insertSheet(CASE_SHEET); ws.hideSheet(); } return ws; }
-function replySheet_() { var ss = SpreadsheetApp.getActiveSpreadsheet(); var ws = ss.getSheetByName(REPLY_SHEET); if (!ws) { ws = ss.insertSheet(REPLY_SHEET); ws.hideSheet(); } return ws; }
+function caseSheet_() { var ss = ss_(); var ws = ss.getSheetByName(CASE_SHEET); if (!ws) { ws = ss.insertSheet(CASE_SHEET); ws.hideSheet(); } return ws; }
+function replySheet_() { var ss = ss_(); var ws = ss.getSheetByName(REPLY_SHEET); if (!ws) { ws = ss.insertSheet(REPLY_SHEET); ws.hideSheet(); } return ws; }
 function caseRows_() { var ws = caseSheet_(); var n = ws.getLastRow(); return n ? ws.getRange(1, 1, n, 2).getValues() : []; }
 function findCase_(key) {
   if (!KEY_RE.test(String(key || ''))) return null;
@@ -145,7 +175,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 4 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 8 };
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -210,3 +240,192 @@ function casePage_(key) {
     + '.withFailureHandler(function(){document.getElementById("msg").textContent="送出失敗，請稍後再試";document.getElementById("bt").disabled=false}).webReply(K,n,t)};</script>';
   return HtmlService.createHtmlOutput(html).setTitle(d.title ? d.title + '｜共享個案' : '共享個案').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
+
+
+// ───────── 備份到 Google 雲端硬碟 ─────────
+// 檔案放在「我的雲端硬碟 › ArtistLedger 備份」，資料夾結構和電腦上的備份一樣。
+// 大檔（PSD 等）由程式切成小段，這裡用雲端硬碟的「可續傳上傳」一段一段接起來。
+// 第一次使用：在 Apps Script 上方選「setupDriveBackup」按「執行」，允許存取雲端硬碟，再重新部署新版本。
+var BACKUP_ROOT = 'ArtistLedger 備份';
+function setupDriveBackup() {
+  Logger.log('同步用試算表：' + ss_().getUrl());
+  var root = backupRoot_();
+  DriveApp.getRootFolder(); // 讓 Google 要求雲端硬碟權限
+  UrlFetchApp.getRequest('https://www.googleapis.com/drive/v3/about'); // 讓 Google 要求連線權限
+  Logger.log('雲端硬碟備份已就緒：' + root.getUrl());
+}
+function backupRoot_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('backupRoot');
+  if (id) {
+    try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* 被刪掉了就重建 */ }
+  }
+  var it = DriveApp.getRootFolder().getFoldersByName(BACKUP_ROOT);
+  var root = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(BACKUP_ROOT);
+  props.setProperty('backupRoot', root.getId());
+  return root;
+}
+function safePath_(p) {
+  var parts = String(p || '').replace(/\\/g, '/').split('/').filter(function (x) { return x && x !== '.' && x !== '..'; });
+  if (!parts.length) throw new Error('檔案路徑不正確');
+  return parts;
+}
+function folderFor_(parts, create) {
+  var f = backupRoot_();
+  for (var i = 0; i < parts.length - 1; i++) {
+    var it = f.getFoldersByName(parts[i]);
+    if (it.hasNext()) f = it.next();
+    else if (create) f = f.createFolder(parts[i]);
+    else return null;
+  }
+  return f;
+}
+function driveApi_(method, url, opts) {
+  opts = opts || {};
+  var o = { method: method, muteHttpExceptions: true, headers: Object.assign({ Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, opts.headers || {}) };
+  if (opts.payload != null) o.payload = opts.payload;
+  if (opts.contentType) o.contentType = opts.contentType;
+  return UrlFetchApp.fetch(url, o);
+}
+function drive_(body) {
+  var a = body.action;
+  if (a === 'driveInfo') { var r = backupRoot_(); return { ok: true, drive: 1, url: r.getUrl(), name: r.getName() }; }
+  if (a === 'driveBegin') {
+    var parts = safePath_(body.path);
+    var folder = folderFor_(parts, true);
+    var name = parts[parts.length - 1];
+    var id = body.id || '';
+    if (id) { // 確認舊檔還在而且在同一個資料夾
+      try { var old = DriveApp.getFileById(id); if (old.isTrashed()) id = ''; } catch (e) { id = ''; }
+    }
+    if (!id) { var it = folder.getFilesByName(name); if (it.hasNext()) id = it.next().getId(); }
+    var meta = id ? {} : { name: name, parents: [folder.getId()] };
+    if (body.mtime) meta.modifiedTime = new Date(Number(body.mtime)).toISOString();
+    var url = id ? 'https://www.googleapis.com/upload/drive/v3/files/' + id + '?uploadType=resumable'
+      : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable';
+    var res = driveApi_(id ? 'patch' : 'post', url, {
+      contentType: 'application/json; charset=UTF-8', payload: JSON.stringify(meta),
+      headers: { 'X-Upload-Content-Type': 'application/octet-stream', 'X-Upload-Content-Length': String(Number(body.size) || 0) }
+    });
+    var loc = res.getHeaders().Location || res.getHeaders().location;
+    if (res.getResponseCode() >= 300 || !loc) throw new Error('雲端硬碟拒絕上傳（' + res.getResponseCode() + '）：' + res.getContentText().slice(0, 200));
+    if (!(Number(body.size) > 0)) { // 空檔案：直接結束
+      var r0 = UrlFetchApp.fetch(loc, { method: 'put', payload: '', muteHttpExceptions: true });
+      return { ok: true, done: true, id: JSON.parse(r0.getContentText() || '{}').id || id };
+    }
+    return { ok: true, session: loc };
+  }
+  if (a === 'driveChunk') {
+    if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files/.test(String(body.session || ''))) throw new Error('上傳網址不正確');
+    var bytes = Utilities.base64Decode(String(body.data || ''));
+    var start = Number(body.offset) || 0, total = Number(body.total) || 0;
+    var res2 = UrlFetchApp.fetch(body.session, {
+      method: 'put', contentType: 'application/octet-stream', payload: bytes, muteHttpExceptions: true,
+      headers: { 'Content-Range': 'bytes ' + start + '-' + (start + bytes.length - 1) + '/' + total }
+    });
+    var code = res2.getResponseCode();
+    if (code === 308) return { ok: true, done: false };
+    if (code === 200 || code === 201) return { ok: true, done: true, id: JSON.parse(res2.getContentText()).id };
+    throw new Error('上傳中斷（' + code + '）：' + res2.getContentText().slice(0, 200));
+  }
+  if (a === 'driveList') { // 還原用：列出備份資料夾裡所有檔案
+    var list = [];
+    var walk = function (f, pre) {
+      var fi = f.getFiles();
+      while (fi.hasNext()) { var x = fi.next(); list.push({ path: pre + x.getName(), id: x.getId(), size: x.getSize() }); }
+      var fo = f.getFolders();
+      while (fo.hasNext()) { var y = fo.next(); walk(y, pre + y.getName() + '/'); }
+    };
+    walk(backupRoot_(), '');
+    return { ok: true, files: list };
+  }
+  if (a === 'driveGet') { // 還原用：一次取回一段（base64）
+    var f2 = DriveApp.getFileById(String(body.id));
+    // 只允許讀備份資料夾裡的檔案
+    var root = backupRoot_().getId(), cur = f2, inside = false;
+    for (var k = 0; k < 30 && cur && !inside; k++) {
+      var ps = cur.getParents();
+      cur = ps.hasNext() ? ps.next() : null;
+      if (cur && cur.getId() === root) inside = true;
+    }
+    if (!inside) throw new Error('只能讀取備份資料夾裡的檔案');
+    var from = Number(body.offset) || 0, len = Number(body.length) || 0;
+    var r3 = driveApi_('get', 'https://www.googleapis.com/drive/v3/files/' + f2.getId() + '?alt=media', { headers: { Range: 'bytes=' + from + '-' + (from + len - 1) } });
+    if (r3.getResponseCode() >= 300) throw new Error('讀取失敗（' + r3.getResponseCode() + '）');
+    return { ok: true, data: Utilities.base64Encode(r3.getContent()) };
+  }
+  throw new Error('不認得的動作');
+}
+
+
+// ───────── 「我的設定」網頁 ─────────
+// 設定圖放在「我的雲端硬碟 › ArtistLedger 公開設定圖」，設成「知道連結的人都能檢視」；網頁內容存在隱藏工作表。
+// 網址是這個腳本的 /exec 網址加上 ?oc=1。
+var OC_FOLDER = 'ArtistLedger 公開設定圖';
+var OC_SHEET = '_設定網頁';
+// 委託者的設定網頁（?oc=1）和繪師的作品集網頁（?oc=2）分開存
+function ocSheetName_(slot) { return slot === 'artist' ? '_作品集網頁' : OC_SHEET; }
+function ocFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('ocFolder');
+  if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* 重建 */ } }
+  var it = DriveApp.getRootFolder().getFoldersByName(OC_FOLDER);
+  var folder = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(OC_FOLDER);
+  props.setProperty('ocFolder', folder.getId());
+  return folder;
+}
+function ocImage_(body) {
+  var name = String(body.key || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80);
+  if (!name) throw new Error('圖片名稱不正確');
+  var mime = /^image\/(png|jpeg|gif|webp)$/.test(String(body.mime)) ? String(body.mime) : 'image/jpeg';
+  var blob = Utilities.newBlob(Utilities.base64Decode(String(body.data || '')), mime, name);
+  var folder = ocFolder_();
+  var it = folder.getFilesByName(name);
+  var file = it.hasNext() ? it.next() : null;
+  if (!file) file = folder.createFile(blob);
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); }
+  catch (e) { throw new Error('雲端硬碟不允許把圖片設成公開（公司或學校帳號可能有限制）：' + e.message); }
+  return { ok: true, id: file.getId(), url: 'https://lh3.googleusercontent.com/d/' + file.getId() };
+}
+function ocPage_(body) {
+  var ss = ss_();
+  var name = ocSheetName_(body.slot);
+  var ws = ss.getSheetByName(name) || ss.insertSheet(name);
+  var html = String(body.html || '');
+  if (html.length > 2000000) throw new Error('網頁太大');
+  var rows = [[String(body.title || '我的設定').slice(0, 100)]];
+  for (var i = 0; i < html.length; i += 40000) rows.push([html.substr(i, 40000)]);
+  ws.clear();
+  ws.getRange(1, 1, rows.length, 1).setNumberFormat('@').setValues(rows);
+  ws.hideSheet();
+  return { ok: true, page: 1 };
+}
+// 縮網址：只縮這個腳本自己的網址（公開排單頁、設定網頁、作品集網頁）
+function shorten_(url) {
+  url = String(url || '');
+  var base = ScriptApp.getService().getUrl() || '';
+  var mine = /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec(\?[A-Za-z0-9=&_.-]*)?$/.test(url);
+  if (!mine && !(base && url.indexOf(base.replace(/\?.*$/, '')) === 0)) return { ok: false, error: '只能縮這個腳本的網址' };
+  try {
+    var r = UrlFetchApp.fetch('https://is.gd/create.php?format=json&url=' + encodeURIComponent(url), { muteHttpExceptions: true });
+    var j = JSON.parse(r.getContentText());
+    if (j && j.shorturl) return { ok: true, short: j.shorturl };
+  } catch (e) { /* 換下一個 */ }
+  try {
+    var t = UrlFetchApp.fetch('https://tinyurl.com/api-create.php?url=' + encodeURIComponent(url), { muteHttpExceptions: true });
+    var s = String(t.getContentText() || '').trim();
+    if (t.getResponseCode() === 200 && /^https:\/\/tinyurl\.com\/[A-Za-z0-9]+$/.test(s)) return { ok: true, short: s };
+  } catch (e) { /* 都失敗 */ }
+  return { ok: false, error: '縮網址服務暫時連不上，請稍後再試' };
+}
+
+function ocServe_(slot) {
+  var ws = ss_().getSheetByName(ocSheetName_(slot));
+  var html = '<p style="font-family:sans-serif;padding:40px;text-align:center">設定網頁還沒有發布。</p>', title = '我的設定';
+  if (ws && ws.getLastRow() > 1) {
+    title = ws.getRange(1, 1).getValue() || title;
+    html = ws.getRange(2, 1, ws.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }).join('');
+  }
+  return HtmlService.createHtmlOutput(html).setTitle(title).addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+// ===== 繪師委託帳本同步腳本 v8 到這裡結束（貼上後最後一行要是這一行） =====

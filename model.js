@@ -411,6 +411,13 @@ function allFileRefs(db) {
     c.revisions.forEach((r) => add(r.image));
     c.payments.forEach((p) => add(p.proof));
   }
+  // 我的資料卡裡的設定圖
+  const prof = db.settings && db.settings.profile;
+  if (prof && prof.avatar) add(prof.avatar);
+  for (const s of (prof && Array.isArray(prof.oc) ? prof.oc : [])) {
+    add(s && s.image);
+    for (const x of (s && Array.isArray(s.extras) ? s.extras : [])) add(x && x.image);
+  }
   return [...set];
 }
 

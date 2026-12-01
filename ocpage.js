@@ -1,0 +1,245 @@
+(function () {
+'use strict';
+// 「我的設定」網頁：把資料卡裡的設定（設定名、設定圖、補充資訊）做成一頁可以分享的網頁
+// 主程式、手機版、測試共用，不依賴 Electron 或 DOM。圖片由呼叫的人換成網址（data: 或 https:）。
+
+const MAX_SETS = 5;
+const MAX_EXTRAS = 12;
+const STYLES = [
+  { id: 'gallery', name: '圖鑑卡片', desc: '每組設定一張卡片並排，適合一次看全部' },
+  { id: 'tabs', name: '頁籤切換', desc: '深色背景，上方按設定名切換，一次看一組' },
+  { id: 'magazine', name: '雜誌長頁', desc: '大圖＋大字，一組一頁往下捲，適合放社群連結' }
+];
+
+const h = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const okImg = (u) => (/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(u || '') || /^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '');
+const okUrl = (u) => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : ''; } catch (e) { return ''; } };
+const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, n);
+
+// 整理設定資料：最多 5 組，每組最多 12 則補充；空的補充拿掉
+function cleanSets(sets) {
+  return (Array.isArray(sets) ? sets : []).slice(0, MAX_SETS).map((s, i) => ({
+    id: str(s && s.id, 40) || 'oc' + i,
+    name: str(s && s.name, 40).trim(),
+    image: s && s.image && s.image.file ? { file: String(s.image.file), name: str(s.image.name, 120) } : null,
+    extras: (Array.isArray(s && s.extras) ? s.extras : []).slice(0, MAX_EXTRAS).map((x, j) => (
+      x && x.kind === 'image' ? (x.image && x.image.file ? { id: str(x.id, 40) || 'x' + j, kind: 'image', image: { file: String(x.image.file), name: str(x.image.name, 120) }, text: str(x.text, 200) } : null)
+        : { id: str(x && x.id, 40) || 'x' + j, kind: 'text', text: str(x && x.text, 1500).trim() }
+    )).filter((x) => x && (x.kind === 'image' || x.text))
+  })).filter((s) => s.name || s.image || s.extras.length);
+}
+function emptySet() { return { id: 'oc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: '', image: null, extras: [] }; }
+
+const WEB_APP = 'https://leihutw.github.io/artist_ledger/';
+const DOWNLOAD = 'https://github.com/LeihuTW/artist_ledger';
+const FONT_LINK = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&display=swap">';
+// 用詞：委託者是「設定」，繪師是「作品集」
+const WORDS = {
+  client: { title: '的設定', eyebrow: 'CHARACTER SHEETS', kicker: 'CHARACTER FILE', unit: '組設定', item: '設定', noimg: '（沒有設定圖）' },
+  artist: { title: '的作品集', eyebrow: 'PORTFOLIO', kicker: 'PORTFOLIO', unit: '個分類', item: '分類', noimg: '（沒有代表作品）' }
+};
+const okCode = (c) => (/^ALCARD1-[A-Za-z0-9_-]{1,20000}$/.test(String(c || '')) ? String(c) : '');
+
+// 名片代碼區塊：電腦先試著打開繪師委託帳本程式，打不開就提供網頁版與下載頁；手機直接開網頁版
+function cardBlock(code, name, webUrl) {
+  const web = (okUrl(webUrl) || WEB_APP).replace(/#.*$/, '') + '#/card/' + code;
+  return `<section class="cc" aria-label="名片代碼"><div class="cc-in">
+<div class="eyebrow">名片代碼</div>
+<p class="cc-t">用「繪師委託帳本」一鍵把 ${h(name || '我')} 加進名冊</p>
+<div class="cc-row"><input class="cc-code" id="cc-code" readonly value="${h(code)}" aria-label="名片代碼" onclick="this.select()"><button type="button" class="cc-btn" id="cc-copy">複製代碼</button></div>
+<div class="cc-acts"><a class="cc-open" id="cc-open" href="${PROTO}card/${h(code)}" data-web="${h(web)}" target="_top">用繪師委託帳本打開</a></div>
+<p class="cc-fb" id="cc-fb">沒有安裝電腦版？<a href="${h(web)}" target="_blank" rel="noopener">用網頁版打開（免安裝）</a><span>·</span><a href="${DOWNLOAD}" target="_blank" rel="noopener">到 GitHub 下載繪師委託帳本</a></p>
+</div></section>
+<script>(function(){
+var o=document.getElementById('cc-open'),fb=document.getElementById('cc-fb'),c=document.getElementById('cc-copy'),f=document.getElementById('cc-code');
+if(!o)return;
+var mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+if(mobile){o.href=o.getAttribute('data-web');o.target='_blank';o.rel='noopener';}
+o.addEventListener('click',function(){
+  if(mobile)return;
+  var left=false,t;
+  var gone=function(){left=true;};
+  window.addEventListener('blur',gone);document.addEventListener('visibilitychange',function(){if(document.hidden)gone();});
+  t=setTimeout(function(){window.removeEventListener('blur',gone);if(!left){fb.className='cc-fb show';fb.querySelector('a').focus();}},1800);
+});
+c.addEventListener('click',function(){
+  var done=function(){c.textContent='已複製 ✓';setTimeout(function(){c.textContent='複製代碼';},2000);};
+  var old=function(){f.focus();f.select();try{if(document.execCommand('copy'))done();else c.textContent='請長按代碼複製';}catch(e){c.textContent='請長按代碼複製';}};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(f.value).then(done,old);else old();
+});
+})();</script>`;
+}
+const PROTO = 'artistledger://';
+
+// opts：{ bg: '#RRGGBB' 底色（不填＝樣式預設）, kind: 'artist'|'client', card: 名片代碼, webUrl, font: false 不載入網路字型 }
+// data：{ nickname, avatar, intro, role, tags:[], status, socials:[{platform,url}], sets:[{ name, img, extras:[{kind,text,img}] }] }（img 已經是網址）
+function render(data, style, opts) {
+  opts = opts || {};
+  style = STYLES.some((s) => s.id === style) ? style : 'gallery';
+  const kind = opts.kind === 'artist' || (!opts.kind && data.role === 'artist') ? 'artist' : 'client';
+  const Wd = WORDS[kind];
+  const sets = (data.sets || []).map((s, i) => ({
+    n: i + 1, name: s.name || `${Wd.item} ${i + 1}`, img: okImg(s.img),
+    texts: (s.extras || []).filter((x) => x.kind !== 'image' && x.text).map((x) => x.text),
+    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '' }))
+  }));
+  const title = `${data.nickname || ''} ${Wd.title}`;
+  const av = okImg(data.avatar) ? `<img class="av" src="${h(data.avatar)}" alt="${h(data.nickname || '')} 的頭像">` : '';
+  const socials = (data.socials || []).map((s) => ({ p: s.platform, u: okUrl(s.url) })).filter((s) => s.u);
+  // 圖片點開放大（只用 CSS，不需要 JavaScript）
+  const boxes = [];
+  const zoom = (src, alt, cls) => {
+    if (!src) return '';
+    const id = 'z' + boxes.length;
+    boxes.push(`<a class="lb" id="${id}" href="#_"><img src="${h(src)}" alt="${h(alt)}"></a>`);
+    return `<a class="zoom ${cls || ''}" href="#${id}"><img src="${h(src)}" alt="${h(alt)}" loading="lazy"></a>`;
+  };
+  const texts = (s) => (s.texts.length ? `<div class="txs">${s.texts.map((t) => `<p class="tx">${h(t)}</p>`).join('')}</div>` : '');
+  const thumbs = (s) => (s.imgs.length ? `<div class="thumbs">${s.imgs.map((x) => `<figure>${zoom(x.src, x.cap || s.name)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : '');
+  const links = socials.length ? `<nav class="links">${socials.map((s) => `<a href="${h(s.u)}" target="_blank" rel="noopener">${h(s.p || s.u.replace(/^https?:\/\/(www\.)?/, ''))}</a>`).join('')}</nav>` : '';
+  let body = '';
+  const n2 = (i) => String(i).padStart(2, '0');
+  const count = `${sets.length} ${Wd.unit}`;
+  const tags = (Array.isArray(data.tags) ? data.tags : []).map((t) => str(t, 24).replace(/^#+/, '').trim()).filter(Boolean).slice(0, 20);
+  const status = str(data.status, 20).trim();
+  const meta = (status || tags.length) ? `<div class="meta">${status ? `<span class="st ${/開放|open/i.test(status) ? 'on' : ''}">${h(status)}</span>` : ''}${tags.map((t) => `<span class="tag">#${h(t)}</span>`).join('')}</div>` : '';
+  const intro = (data.intro ? `<p class="intro">${h(data.intro)}</p>` : '') + meta;
+  const head = `<header class="hd">${av}<div class="eyebrow">${Wd.eyebrow} · ${count}</div><h1>${h(data.nickname || title)}</h1>${intro}${links}</header>`;
+  if (style === 'gallery') {
+    body = `${head}
+    <main class="grid">${sets.map((s) => `<article class="card">${s.img ? zoom(s.img, s.name, 'main') : ''}<div class="cb"><div class="no">No.${n2(s.n)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></article>`).join('')}</main>`;
+  } else if (style === 'tabs') {
+    body = `${head}
+    <main class="tabs">${sets.map((s, i) => `<input type="radio" name="t" id="t${i}"${i ? '' : ' checked'}>`).join('')}
+      <div class="tabbar"><div class="seg">${sets.map((s, i) => `<label for="t${i}">${h(s.name)}</label>`).join('')}</div></div>
+      ${sets.map((s, i) => `<section class="pane p${i}"><div class="pimg">${s.img ? zoom(s.img, s.name, 'main') : `<div class="noimg">${Wd.noimg}</div>`}</div><div class="pinfo"><div class="no">${Wd.item} ${n2(s.n)} / ${n2(sets.length)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></section>`).join('')}
+    </main>`;
+  } else {
+    body = `<header class="hd">${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>${intro}${links}</header>
+    <main>${sets.map((s, i) => `<section class="sec ${i % 2 ? 'alt' : ''}"><div class="rule"><span class="no">${n2(s.n)}</span><span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid"><div class="simg">${s.img ? zoom(s.img, s.name, 'main') : ''}</div><div class="stxt"><h2>${h(s.name)}</h2>${texts(s)}</div></div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
+  }
+  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS);
+  const code = okCode(opts.card);
+  const cc = code ? cardBlock(code, data.nickname, opts.webUrl) : '';
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
+<body class="s-${style}">${body}${cc}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+}
+
+// 每個樣式的預設配色；使用者選了底色時，文字、卡片、框線顏色依底色深淺自動算
+const THEMES = {
+  gallery: { bg: '#F6F2EA', fg: '#2B2622', muted: '#6B6157', card: '#FFFFFF', line: '#EAE1D3', chip: '#FFFFFF', imgbg: '#FBF8F3', accent: '#8A4B2E', accentDark: '#E9A47F', onAccent: '#FFFFFF' },
+  tabs: { bg: '#15171C', fg: '#E9E7E2', muted: '#A9A6A0', card: '#1D2027', line: '#2F3440', chip: '#22262E', imgbg: '#111316', accent: '#B36A12', accentDark: '#F4C27A', onAccent: '#1B1B1B' },
+  magazine: { bg: '#FFFFFF', fg: '#141414', muted: '#555555', card: '#FFFFFF', line: '#EAEAEA', chip: 'transparent', imgbg: 'transparent', accent: '#C0392B', accentDark: '#FF7A6B', onAccent: '#FFFFFF' }
+};
+// 底色選單（空字串＝樣式預設）
+const BG_PRESETS = [
+  { v: '', name: '樣式預設' },
+  { v: '#F6F2EA', name: '米白' }, { v: '#FFFFFF', name: '純白' }, { v: '#FBEFF1', name: '櫻花粉' }, { v: '#EEF4FA', name: '天空藍' },
+  { v: '#EDF6F0', name: '薄荷綠' }, { v: '#F1EEF8', name: '薰衣草' }, { v: '#FFF6DC', name: '奶油黃' },
+  { v: '#15171C', name: '夜黑' }, { v: '#16213A', name: '深海藍' }, { v: '#17302A', name: '墨綠' }, { v: '#3A1820', name: '酒紅' }
+];
+const okHex = (c) => (/^#[0-9a-fA-F]{6}$/.test(String(c || '')) ? String(c).toUpperCase() : '');
+const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const hex = (a) => '#' + a.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return hex(x.map((v, i) => v + (y[i] - v) * t)); };
+const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const isDark = (c) => lum(c) < 0.22;
+function theme(style, bg) {
+  const t = Object.assign({}, THEMES[style]);
+  bg = okHex(bg);
+  if (bg && bg !== t.bg) {
+    const dark = isDark(bg);
+    t.bg = bg;
+    t.fg = dark ? '#EDEBE6' : '#221F1C';
+    t.muted = dark ? mix(bg, '#FFFFFF', 0.62) : mix(bg, '#000000', 0.58);
+    t.card = dark ? mix(bg, '#FFFFFF', 0.07) : mix(bg, '#FFFFFF', 0.65);
+    t.line = dark ? mix(bg, '#FFFFFF', 0.16) : mix(bg, '#000000', 0.1);
+    t.chip = style === 'magazine' ? 'transparent' : t.card;
+    t.imgbg = style === 'magazine' ? 'transparent' : dark ? mix(bg, '#000000', 0.3) : mix(bg, '#FFFFFF', 0.4);
+    t.accent = dark ? t.accentDark : (style === 'tabs' ? '#9A5A0E' : t.accent);
+    t.onAccent = dark ? '#1B1B1B' : '#FFFFFF';
+  } else if (style === 'tabs') t.accent = t.accentDark;
+  return `:root{--bg:${t.bg};--fg:${t.fg};--muted:${t.muted};--card:${t.card};--line:${t.line};--chip:${t.chip};--imgbg:${t.imgbg};--ac:${t.accent};--onac:${t.onAccent}}`;
+}
+
+// 版面參考：圖片保持原始比例、細線取代陰影、一個強調色、標題字距收緊、左右留白一致（手機至少 20px）
+const BASE_CSS = `*{box-sizing:border-box}html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;font-family:"Huninn","jf-openhuninn","Noto Sans TC","Microsoft JhengHei","PingFang TC",system-ui,sans-serif;font-size:16px;line-height:1.65;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
+img{max-width:100%;display:block}a{color:inherit}
+.eyebrow,.kicker,.no{font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--ac);font-variant-numeric:tabular-nums}
+.hd{max-width:1180px;margin:0 auto;padding:56px 20px 28px;text-align:center}
+.hd h1{margin:8px 0 0;font-size:clamp(30px,5vw,44px);line-height:1.15;letter-spacing:-.01em;font-weight:800}
+.intro{max-width:560px;margin:12px auto 0;color:var(--muted)}
+.av{width:104px;height:104px;border-radius:50%;object-fit:cover;margin:0 auto 18px;box-shadow:0 0 0 4px var(--bg),0 0 0 5px var(--line)}
+.links{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}
+.links a{padding:6px 16px;border-radius:999px;text-decoration:none;font-size:14px;font-weight:600;background:var(--chip);border:1px solid var(--line);transition:border-color .15s}
+.links a:hover{border-color:var(--ac)}
+h2{letter-spacing:-.005em}
+.txs{margin-top:12px}.tx{white-space:pre-wrap;margin:0;padding:12px 0;border-top:1px solid var(--line)}.tx:first-child{border-top:0;padding-top:0}
+.zoom{display:block;cursor:zoom-in}
+.thumbs{display:flex;flex-direction:column;gap:16px;margin-top:16px}
+.thumbs figure{margin:0}.thumbs img{width:100%;height:auto;max-height:75vh;object-fit:contain;border-radius:12px;background:var(--imgbg)}
+.thumbs figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+.lb{display:none;position:fixed;inset:0;background:rgba(10,10,12,.9);z-index:9;align-items:center;justify-content:center;padding:20px;cursor:zoom-out}
+.lb:target{display:flex}.lb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+.ft{text-align:center;font-size:12px;color:var(--muted);padding:40px 20px 48px}.ft a{text-decoration:underline;text-underline-offset:3px}
+.meta{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:14px}
+.meta span{font-size:13px;padding:3px 12px;border-radius:999px;border:1px solid var(--line);background:var(--chip);color:var(--muted)}
+.meta .st{color:var(--onac);background:var(--ac);border-color:var(--ac);font-weight:700}
+.cc{max-width:720px;margin:48px auto 0;padding:0 20px}
+.cc-in{border:1px solid var(--line);background:var(--card);border-radius:18px;padding:22px 22px 18px;text-align:center}
+.cc-t{margin:6px 0 14px;font-size:17px;font-weight:700;text-wrap:balance}
+.cc-row{display:flex;gap:8px}
+.cc-code{flex:1;min-width:0;font:13px/1.4 Consolas,"Courier New",monospace;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);text-overflow:ellipsis}
+.cc-btn,.cc-open{font:inherit;font-size:15px;font-weight:700;padding:10px 18px;border-radius:10px;cursor:pointer;white-space:nowrap}
+.cc-btn{border:1px solid var(--line);background:var(--chip);color:var(--fg)}
+.cc-acts{margin-top:12px}.cc-open{display:inline-block;background:var(--ac);color:var(--onac);text-decoration:none;border:0}
+.cc-open:hover,.cc-btn:hover{filter:brightness(1.06)}
+.cc-fb{margin:12px 0 0;font-size:13px;color:var(--muted)}.cc-fb a{color:var(--fg);text-decoration:underline;text-underline-offset:3px}.cc-fb span{margin:0 8px}
+.cc-fb.show{color:var(--fg);font-size:14px}
+.noimg{display:flex;align-items:center;justify-content:center;min-height:240px;color:var(--muted)}
+@media (prefers-reduced-motion:no-preference){.hd,.card,.pane,.sec{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
+.card:nth-child(2),.sec:nth-child(2){animation-delay:.06s}.card:nth-child(3),.sec:nth-child(3){animation-delay:.12s}.card:nth-child(n+4){animation-delay:.18s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}}`;
+const GALLERY_CSS = `.grid{max-width:1180px;margin:0 auto;padding:8px 20px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;transition:border-color .2s}
+.card:hover{border-color:var(--ac)}
+.card .main img{width:100%;height:auto;max-height:640px;object-fit:contain;background:var(--imgbg)}
+.cb{padding:18px 20px 20px}.cb h2{margin:4px 0 0;font-size:22px;line-height:1.3}
+.cb .thumbs img{border-radius:10px}`;
+function tabsCss(n) {
+  let s = `.hd{padding-bottom:20px}
+.tabs{max-width:1180px;margin:0 auto;padding:0 20px}.tabs>input{position:absolute;opacity:0;pointer-events:none}
+.tabbar{position:sticky;top:0;z-index:2;padding:12px 0;background:var(--bg);display:flex;justify-content:center}
+.seg{display:flex;gap:4px;padding:4px;border-radius:999px;border:1px solid var(--line);background:var(--card);overflow-x:auto;max-width:100%;scrollbar-width:none}
+.seg label{flex:0 0 auto;padding:8px 18px;border-radius:999px;cursor:pointer;font-weight:600;font-size:15px;color:var(--muted);transition:color .15s,background .15s;white-space:nowrap}
+.seg label:hover{color:var(--fg)}
+.pane{display:none;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px;margin-top:8px;padding:24px;background:var(--card);border:1px solid var(--line);border-radius:20px}
+.pimg{border-radius:14px;background:var(--imgbg);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:18px 18px;display:flex;align-items:center;justify-content:center;padding:16px;align-self:start;position:sticky;top:76px}
+.pimg img{max-height:76vh;width:auto;object-fit:contain;border-radius:8px}
+.pinfo h2{margin:6px 0 0;font-size:28px;line-height:1.25}
+@media(max-width:760px){.pane{grid-template-columns:1fr;gap:20px;padding:16px}.pimg{position:static}.seg{justify-content:flex-start}.tabbar{justify-content:flex-start}}`;
+  for (let i = 0; i < n; i++) s += `#t${i}:checked~.p${i}{display:grid}#t${i}:checked~.tabbar label[for=t${i}]{background:var(--ac);color:var(--onac)}#t${i}:focus-visible~.tabbar label[for=t${i}]{outline:2px solid var(--ac);outline-offset:2px}`;
+  return s;
+}
+const MAG_CSS = `.hd{text-align:left;max-width:1080px;padding:72px 24px 40px;border-bottom:1px solid var(--line)}
+.hav .av{margin:0 0 24px}
+.hd h1{font-size:clamp(44px,9vw,96px);line-height:1;letter-spacing:-.03em;font-weight:900;margin-top:14px}
+.hd .intro{margin:20px 0 0;max-width:56ch;font-size:18px}
+.meta{justify-content:flex-start}.links{justify-content:flex-start;gap:18px}.links a{padding:0;border:0;background:none;border-radius:0;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.sec{max-width:1080px;margin:0 auto;padding:56px 24px 64px;border-bottom:1px solid var(--line)}
+.rule{display:flex;align-items:baseline;gap:16px;padding-bottom:12px;margin-bottom:32px;border-bottom:2px solid var(--fg)}
+.rule .no{font-family:Georgia,"Times New Roman",serif;font-size:44px;line-height:1;letter-spacing:0;text-transform:none;font-weight:700}
+.rule .nm{font-size:12px;font-weight:700;letter-spacing:.16em;color:var(--muted)}
+.sgrid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:48px;align-items:start}
+.sec.alt .sgrid{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}.sec.alt .simg{order:2}
+.simg img{width:100%;height:auto;max-height:88vh;object-fit:contain}
+.stxt h2{font-size:clamp(28px,4vw,40px);line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;font-weight:900}
+.stxt .tx{font-size:17px;line-height:1.75}
+.strip{margin-top:40px}.strip .thumbs{flex-direction:row;flex-wrap:wrap;gap:20px;margin:0}
+.strip figure{flex:0 1 auto;max-width:100%}.strip img{height:320px;width:auto;max-width:100%;max-height:none;object-fit:contain;border-radius:4px}
+@media(max-width:760px){.hd{padding:48px 20px 28px}.sec{padding:40px 20px 48px}.sgrid,.sec.alt .sgrid{grid-template-columns:1fr;gap:24px}.sec.alt .simg{order:0}.strip img{height:auto;width:100%}}`;
+
+const API = { WEB_APP, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
+if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.OcPage = API;
+})();

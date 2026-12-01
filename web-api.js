@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -179,15 +179,45 @@ let sheetTimer = null;
 // ───────── 備份檔（手機）─────────
 const blobToB64 = (blob) => new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
 function b64ToBlob(b64, type) { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: type || 'application/octet-stream' }); }
-async function exportBackup() {
+async function backupBlob() {
   const files = {};
   const refs = new Set(M.BOOKS.flatMap((b) => M.allFileRefs(st.dbs[b])));
   for (const rel of refs) { const rec = await fileGet(rel); if (rec) files[rel] = { name: rec.name, type: rec.type, data: await blobToB64(rec.blob) }; }
   const out = { app: 'ArtistLedger', kind: 'backup', version: VERSION, at: new Date().toISOString(), books: st.dbs, files };
-  download(`繪師委託帳本-手機備份-${M.today()}.json`, new Blob([JSON.stringify(out)], { type: 'application/json' }));
+  return { blob: new Blob([JSON.stringify(out)], { type: 'application/json' }), count: Object.keys(files).length };
+}
+async function markBackup(folder, copied) {
   const at = new Date().toISOString();
-  for (const b of M.BOOKS) { st.dbs[b].meta.lastBackup = { at, results: [{ folder: '下載資料夾', ok: true, copied: Object.keys(files).length }] }; await saveDb(st.dbs[b]); }
+  for (const b of M.BOOKS) { st.dbs[b].meta.lastBackup = { at, results: [{ folder, ok: true, copied }] }; await saveDb(st.dbs[b]); }
+}
+async function exportBackup() {
+  const { blob, count } = await backupBlob();
+  download(`繪師委託帳本-手機備份-${M.today()}.json`, blob);
+  await markBackup('下載資料夾', count);
   return { ok: true, results: [] };
+}
+// 備份檔直接上傳到 Google 雲端（我的雲端硬碟 › ArtistLedger 備份 › 手機備份），用同步的同一個 Apps Script
+const DRIVE_CHUNK = 8 * 1024 * 1024;
+const DRIVE_OLD = '同步腳本需要更新才能備份到 Google 雲端：請在電腦版「Google 表格同步」頁照提示更新腳本並重新部署。';
+async function driveBackup() {
+  const conf = cloudConf();
+  if (!conf.url) return { ok: false, error: '要先設定「電腦與手機同步」，才能備份到 Google 雲端' };
+  const call = async (b) => { const j = await postScript(conf.url, Object.assign({ token: conf.token }, b)); if (j.ok === false && j.error) throw new Error(j.error); return j; };
+  try {
+    const info = await call({ action: 'driveInfo' });
+    if (!info || !info.drive) throw new Error(DRIVE_OLD);
+    const { blob, count } = await backupBlob();
+    const begin = await call({ action: 'driveBegin', path: `手機備份/繪師委託帳本-手機備份-${M.today()}.json`, size: blob.size, mtime: Date.now() });
+    if (!begin.done) {
+      if (!begin.session) throw new Error(DRIVE_OLD);
+      for (let off = 0; off < blob.size; off += DRIVE_CHUNK) {
+        const part = blob.slice(off, Math.min(off + DRIVE_CHUNK, blob.size));
+        await call({ action: 'driveChunk', session: begin.session, offset: off, total: blob.size, data: await blobToB64(part) });
+      }
+    }
+    await markBackup('Google 雲端', count);
+    return { ok: true, url: info.url || '' };
+  } catch (e) { return { ok: false, error: e.message }; }
 }
 async function importBackup() {
   const [f] = await pick({ single: true });
@@ -230,6 +260,7 @@ window.api = {
   cloudSet: async (c) => {
     await ready; c = c || {};
     if (typeof c.code === 'string') { const r = Cloud.readCode(c.code); if (!r) return { error: '連線代碼不正確，請從電腦版重新複製' }; st.config.cloud.url = r.url; st.config.cloud.token = r.token; }
+    if (typeof c.url === 'string' && st.config.cloud.url) st.config.cloud.url = c.url.trim();
     if (typeof c.auto === 'boolean') st.config.cloud.auto = c.auto;
     await saveConfig();
     return cloudInfo();
@@ -292,6 +323,8 @@ window.api = {
 
   addBackupFolder: async () => ({ error: '手機版請用「匯出備份檔」' }),
   runBackup: () => exportBackup(),
+  driveBackup: () => driveBackup(),
+  removeBackup: async () => ({ ok: true }),
   restore: () => importBackup(),
 
   runSync: () => runSheets(),
@@ -323,6 +356,39 @@ window.api = {
     return { ok: true };
   },
   openPublicPage: async () => { if (window.PublicPage) window.open(URL.createObjectURL(new Blob([window.PublicPage.render(cur())], { type: 'text/html' })), '_blank'); return { ok: true }; },
+  imageData: async (rel, maxW) => {
+    const rec = await fileGet(rel); if (!rec || !rec.blob) return '';
+    try {
+      const bmp = await createImageBitmap(rec.blob);
+      const mw = Math.max(200, Math.min(Number(maxW) || 1600, 2400)), sc = Math.min(1, mw / bmp.width);
+      const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * sc); cv.height = Math.round(bmp.height * sc);
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(bmp, 0, 0, cv.width, cv.height);
+      return cv.toDataURL('image/jpeg', 0.86);
+    } catch (e) { return rec.blob.size < 8e6 ? 'data:' + (rec.type || 'image/png') + ';base64,' + await blobToB64(rec.blob) : ''; }
+  },
+  saveScript: async (t) => { download('繪師委託帳本同步腳本.txt', new Blob([t], { type: 'text/plain' })); return { ok: true }; },
+  ocSaveHtml: async (html, name) => { download(`${name || '我的設定'}.html`, new Blob([html], { type: 'text/html' })); return { ok: true }; },
+  ocOpenHtml: async (html) => { window.open(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '_blank'); return { ok: true }; },
+  ocCall: async (body) => {
+    if (!body || !['ocImage', 'ocPage', 'driveInfo', 'info'].includes(body.action)) return { ok: false, error: '不支援的動作' };
+    const conf = cloudConf();
+    if (!conf.url) return { ok: false, error: '要先設定「電腦與手機同步」，才能發布到網路' };
+    try { const j = await postScript(conf.url, Object.assign({ token: conf.token }, body)); if (j.ok === false) return j; return Object.assign({ ok: true, base: conf.url }, j); } catch (e) { return { ok: false, error: e.message }; }
+  },
+  // 縮網址：手機版由自己的同步腳本代為產生（瀏覽器不能直接呼叫縮網址服務）
+  shorten: async (url) => {
+    const conf = cloudConf(), u = conf.url || ((cur().settings || {}).sync || {}).url;
+    if (!u) return { ok: false, error: '要先設定同步，才能產生縮網址' };
+    try { const j = await postScript(u, { token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'shorten', url }); return j && j.short ? { ok: true, short: j.short } : { ok: false, error: (j && j.error) || '縮網址失敗' }; } catch (e) { return { ok: false, error: e.message }; }
+  },
+  ocFetchImage: async (url, name) => {
+    if (!/^https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]+(=[a-z0-9-]+)?$/.test(String(url || ''))) return null;
+    try {
+      const res = await fetch(url); const blob = await res.blob();
+      if (!res.ok || !/^image\//.test(blob.type) || blob.size > 25e6) return null;
+      return await importOne(new File([blob], `${name || '設定圖'}.${blob.type.split('/')[1] || 'jpg'}`, { type: blob.type }), 'refs');
+    } catch (e) { return null; }
+  },
   exportPublicPage: async () => { if (window.PublicPage) download('委託排單.html', new Blob([window.PublicPage.render(cur())], { type: 'text/html' })); return { ok: true }; }
 };
 

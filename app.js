@@ -199,6 +199,13 @@ function quickRoutes(r) {
     if (code) confirmLink(code); else toast('連線代碼不完整，請重新掃描', 4000);
     return;
   }
+  // 網頁上的名片代碼按「用繪師委託帳本打開」會開 #/card/名片代碼
+  if (r.name === 'card') {
+    const code = r.id;
+    history.replaceState(null, '', '#/overview'); render();
+    openCardLink(code);
+    return;
+  }
   if (r.name === 'new') { history.replaceState(null, '', '#/overview'); render(); formCommission(); }
   if (r.name === 'quickpay') { history.replaceState(null, '', '#/overview'); render(); pickCommission('記一筆收款', (c) => formPayment(c)); }
   if (r.name === 'quickrev') { history.replaceState(null, '', '#/overview'); render(); pickCommission('上傳修改圖', (c) => { go(`#/c/${c.id}`); pickInto('rev', c.id); }); }
@@ -820,10 +827,37 @@ function vGallery() {
 }
 
 // ───────── Google 表格同步 ─────────
+const SYNC_URL_RE = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+function syncUrlHint(u) {
+  u = String(u || '').trim();
+  if (!u) return '';
+  if (SYNC_URL_RE.test(u)) return '';
+  if (/\/dev$/.test(u)) return '<span class="warnc">這是測試用的 /dev 網址，請改貼「部署 › 管理部署作業」裡的 /exec 網址</span>';
+  if (/script\.google\.com\/(home|d\/)/.test(u)) return '<span class="warnc">這是 Apps Script 編輯器的網址，請改貼部署完成後的「網頁應用程式網址」（/exec 結尾）</span>';
+  return '<span class="warnc">網址看起來不對，應該是 https://script.google.com/macros/s/……/exec</span>';
+}
+// 同步失敗時的說明（可能原因、怎麼處理、為什麼不用擔心）
+function syncErrHelp(msg) {
+  const ex = Sheets.explainSyncError(msg);
+  return `<div class="warnpanel mt synchelp" style="padding:12px 16px;line-height:1.75">
+    <b>可能原因：</b>${escT(ex.cause)}<br><b>怎麼處理：</b>${escT(ex.fix)}
+    <div class="sub" style="margin-top:6px">資料都存在這台電腦裡，同步失敗不會讓資料遺失。自動同步遇到同樣的問題只會通知一次，暫時性的問題會自己重試；修好後按「更新工作表」確認一次就好。只改資料卡或設定網頁樣式時，工作表內容沒變，不會送出同步。</div>
+    <div class="row mt">${Sheets.needsScriptUpdate(msg) ? '<button class="btn sm pri" data-act="syncGuide">看圖解步驟</button>' : ''}<button class="btn sm" data-act="runSync">再試一次</button>${S.db.settings.sync.auto ? '<button class="btn sm ghost" data-act="syncAutoOff">先關掉自動同步</button>' : ''}</div></div>`;
+}
+// 點「同步失敗」通知時：直接跳出原因和處理方式
+function showSyncWhy() {
+  history.replaceState(null, '', '#/sync'); render();
+  const e = S.db.meta.lastSyncError;
+  if (!e) { alertBox('目前沒有同步失敗', '最近一次同步已經成功，不用處理。'); return; }
+  const ex = Sheets.explainSyncError(e.message);
+  if (Sheets.needsScriptUpdate(e.message)) { scriptUpdateGuide(`${I18N.L('錯誤訊息')}：${e.message}\n${I18N.L(ex.cause)}`, 'sync'); return; }
+  alertBox('Google 表格同步失敗的原因', `${I18N.L('錯誤訊息')}：${e.message}\n\n${I18N.L('可能原因：')}${I18N.L(ex.cause)}\n\n${I18N.L('怎麼處理：')}${I18N.L(ex.fix)}\n\n${I18N.L('資料都存在這台電腦裡，同步失敗不會讓資料遺失。')}`);
+}
 function vSync() {
   const s = S.db.settings.sync, m = S.db.meta, pp = S.db.settings.publicPage;
   const pv = S.syncPreview;
   const cl = CLIENT();
+  const connected = !!((S.cloud || {}).effective || {}).url;
   if (!pv && !cl) api.syncPreview().then((p) => { S.syncPreview = p; if (route().name === 'sync') render(); });
   const status = S.syncRunning ? '同步中…'
     : m.lastSyncError ? `<span class="badc">上次同步失敗</span>：${esc(m.lastSyncError.message)}`
@@ -831,23 +865,27 @@ function vSync() {
   return `<div class="between"><h1>Google 表格同步</h1><div class="row">
     ${m.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(m.sheetUrl)}">開啟 Google 表格 ↗</button>` : ''}
     <button class="btn" data-act="exportXlsx">匯出 Excel</button>
-    <button class="btn pri" data-act="runSync" ${s.url && !S.syncRunning ? '' : 'disabled'}>立即同步</button></div></div>
-  <div class="sub mt">${status}</div>
+    ${s.url ? `<button class="btn pri" data-act="runSync" ${S.syncRunning ? 'disabled' : ''}>更新工作表</button>` : ''}</div></div>
+  ${s.url ? `<div class="sub mt">工作表：${status}</div>` : ''}
+  ${s.url && m.lastSyncError && !S.syncRunning ? syncErrHelp(m.lastSyncError.message) : ''}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7"><b>請不要把整份試算表設成「知道連結的人都能檢視」</b>，裡面也有收款明細和內部資料。${cl ? '' : '要給委託人看進度，請分享下方的「公開網址」。'}如果以前用過「檔案 › 共用 › 發布到網路」，請回到試算表取消發布。</div>
   ${s.url && m.pageVer && m.pageVer < 4 ? '<div class="warnpanel mt" style="padding:10px 14px">v1.4 更新了同步腳本（新增共享個案頁）。請按「複製同步腳本」，到 Apps Script 全部貼上取代，再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署一次。</div>' : ''}
-  ${cloudPanel()}
+  ${connected ? connectedPanel() : setupPanel()}
   <div class="split mt">
     <div class="aside" style="max-width:460px">
-      <section class="panel col">
-        <h2>連線設定</h2>
-        <label class="f">Apps Script 網頁應用程式網址（/exec 結尾）
+      ${connected || s.url ? `<details class="panel col adv" ${S.view.advOpen ? 'open' : ''}>
+        <summary><h2 style="display:inline">進階設定：網址與同步密碼</h2></summary>
+        <label class="f mt">Apps Script 網頁應用程式網址（/exec 結尾）
           <input type="url" data-chg="syncUrl" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/……/exec"></label>
+        <div class="sub" data-url-hint>${syncUrlHint(s.url)}</div>
         <div class="f"><span>同步密碼（已自動放進腳本裡）</span>
-          <div class="row" style="flex-wrap:nowrap"><input type="text" readonly value="${escT(s.token || '（尚未產生）')}" class="mono" aria-label="同步密碼">
+          <div class="row" style="flex-wrap:nowrap"><input type="text" readonly value="${PV() ? '（隱私模式中不顯示）' : escT(s.token || '（尚未產生）')}" class="mono" aria-label="同步密碼">
           <button class="btn sm" data-act="newToken">${s.token ? '重新產生' : '產生'}</button></div></div>
         <button class="btn" data-act="copyScript">複製同步腳本</button>
-        <label class="chk"><input type="checkbox" data-chg="syncAuto" ${s.auto ? 'checked' : ''}> 資料有變動就自動同步（約 20 秒後）</label>
-      </section>
+        <button class="btn" data-act="scriptGuide">怎麼更新 Apps Script 的腳本？（圖解）</button>
+        <p class="hint" style="margin:0">重新產生密碼後，要重新複製腳本貼到 Apps Script，並在「部署 › 管理部署作業」編輯成新版本；其他裝置也要重新連線。</p>
+        <label class="chk"><input type="checkbox" data-chg="syncAuto" ${s.auto ? 'checked' : ''}> 資料有變動就自動更新工作表（約 20 秒後）</label>
+      </details>` : ''}
       <section class="panel col" style="gap:4px">
         <h2 style="margin-bottom:6px">要同步的工作表</h2>
         ${[['public', '公開排單（表格＋網頁）'], ['internal', '內部進度總表'], ['payments', '收款明細'], ['clients', '委託人名冊（含聯繫方式，請勿公開分享）']].filter(([k]) => !(cl && k === 'public')).map(([k, t]) =>
@@ -871,25 +909,13 @@ function vSync() {
         <label class="f">已結案的委託保留幾天<input type="number" min="0" max="365" data-chg="ppDays" value="${pp.deliveredDays}"></label>
         <div class="row"><button class="btn" data-act="openPublic">在瀏覽器預覽</button><button class="btn" data-act="exportPublic">匯出 HTML 檔</button></div>
         <div class="f"><span>公開網址（同步後就會更新）</span>
-          ${s.url ? `<div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(s.url)}" aria-label="公開網址"><button class="btn sm" data-act="copyPublicUrl">複製</button></div>
-          <span class="hint">這個 Apps Script 網址打開就是排單網頁，可以放在 X 個人簡介。網址太長可以用短網址服務縮短。</span>`
-          : '<span class="hint">完成右邊的「第一次設定步驟」後，就會有公開網址。</span>'}</div>
+          ${s.url ? `<div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(s.url)}" aria-label="公開網址"><button class="btn sm" data-act="copyPublicUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(s.url)}">複製縮網址</button></div>
+          <span class="hint">這個 Apps Script 網址打開就是排單網頁，可以放在 X 個人簡介。網址太長就按「複製縮網址」，會產生 is.gd 短網址${shortOf(s.url) ? `（${esc(shortOf(s.url))}）` : ''}。</span>`
+          : '<span class="hint">完成上方的「開始使用 Google 同步」後，就會有公開網址。</span>'}</div>
+        <p class="hint" style="margin:0">想讓委託人查進度：同一個 <span class="mono">/exec</span> 網址直接打開就是公開排單網頁（清單／看板可切換），把它貼到 X 置頂或委託頁就好。</p>
       </section>`}
     </div>
     <div class="main">
-      <section class="panel">
-        <h2>第一次設定步驟（約 5 分鐘）</h2>
-        <ol class="guide">
-          <li>按左邊「產生」同步密碼，再按「複製同步腳本」。</li>
-          <li>到 Google 雲端硬碟新增一份空白的 Google 試算表，名稱隨意（例：委託進度）。</li>
-          <li>在試算表選單點 <b>擴充功能 › Apps Script</b>，把原本的程式碼全部刪掉，貼上剛剛複製的腳本，按儲存。</li>
-          <li>右上角 <b>部署 › 新增部署作業</b>，類型選 <b>網頁應用程式</b>；「執行身分」選<b>我</b>，「誰可以存取」選<b>所有人</b>，按部署並授權（出現「Google 尚未驗證這個應用程式」時，點「進階」再點「前往」）。</li>
-          <li>複製部署完成後的「網頁應用程式網址」（<span class="mono">/exec</span> 結尾），貼到左邊，再按「立即同步」。</li>
-          ${cl ? '' : '<li>想讓委託人查進度：同一個 <span class="mono">/exec</span> 網址直接打開就是<b>公開排單網頁</b>（清單／看板可切換），把它貼到 X 置頂或委託頁就好。</li>'}
-          <li>手機也要用：在上方「電腦與手機同步」複製<b>連線代碼</b>，到手機版的同一頁貼上，兩邊的資料就會自動同步。</li>
-        </ol>
-        <p class="hint">「所有人」的意思是知道網址的人可以呼叫這個腳本，但沒有同步密碼就不能寫入。之後如果重新產生密碼，要重新複製腳本貼上，並在「部署 › 管理部署作業」編輯成新版本。</p>
-      </section>
       ${cl ? '' : `<section class="panel">
         <h2>公開排單表預覽</h2>
         ${pv ? `<div class="mt" style="border:1px solid var(--line3);border-radius:8px;overflow:hidden">
@@ -911,45 +937,212 @@ const LOST_HELP = `<details class="casehelp"><summary>手機掉了怎麼辦？</
   </ol>
   <p>完成後，掉的那支手機就再也不能讀取或修改你的帳本。代碼不小心傳出去或被截圖時，也照這個步驟換掉。</p>
 </details>`;
-// 電腦與手機同步：兩本帳一起同步到使用者自己的 Google 試算表
-function cloudPanel() {
-  const c = S.cloud || {}, eff = c.effective || {};
-  const m = S.db.meta.cloud || {};
-  const status = S.cloudRunning ? '同步中…' : m.error ? `<span class="badc">同步失敗</span>：${escT(m.error)}` : m.at ? `✓ 上次同步：${esc(new Date(m.at).toLocaleString(LOC(), { hour12: false }))}` : '還沒同步過';
-  return `<section class="panel mt col">
-    <div class="between"><h2>電腦與手機同步</h2><button class="btn pri" data-act="runCloud" ${eff.url && !S.cloudRunning ? '' : 'disabled'}>立即同步</button></div>
-    <p class="hint" style="margin:0">繪師帳和委託者帳會一起存到你自己的 Google 試算表（隱藏的工作表），電腦和手機打開時會自動拉取、修改後約 15 秒自動上傳。圖片檔案不會同步，只同步文字資料。</p>
-    <div class="sub">${eff.url ? status : '還沒設定：先完成下方的「第一次設定步驟」；手機版可以直接按「掃描 QR code 連線」掃電腦上的 QR code。'}</div>
-    ${eff.url && eff.token && !WEB() ? `<div class="qrbox col">
-      <b>連線手機：用手機掃 QR code</b>
-      ${S.qrShow && !PV() ? `<div class="row" style="align-items:flex-start;gap:18px">
-        <div class="qr" aria-label="連線 QR code">${linkQr(c.code)}</div>
-        <div class="col" style="flex:1;min-width:240px;gap:10px">
-          <ol class="hint" style="margin:0;padding-left:18px;line-height:1.8">
-            <li>用手機相機掃左邊的 QR code，點出現的網址。</li>
-            <li>手機會打開手機版，按「連線」就完成了，之後兩邊自動同步。</li>
-            <li><b>iPhone 已經把手機版加到主畫面的話</b>：請打開主畫面的 App，到「Google 表格同步」按「掃描 QR code 連線」，資料才會存在那個 App 裡。</li>
-          </ol>
-          <div class="f"><span>連線代碼（掃不到 QR code 時的備用方案）</span>
-            <div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(c.code || '')}" aria-label="連線代碼"><button class="btn sm" data-act="copyCode">複製</button></div>
-            <span class="keywarn">這組代碼等於你的帳本鑰匙，請不要用 LINE 或 Email 傳送，也不要截圖。</span></div>
-        </div></div>
-        <div class="sub">2 分鐘後會自動隱藏。<button class="btn sm" data-act="qrHide">現在隱藏</button></div>`
-      : PV() ? '<div class="sub">隱私模式中不顯示 QR code 和連線代碼（避免直播或截圖外流）</div>' : `<button class="btn" data-act="qrShow" style="width:max-content">顯示 QR code 與連線代碼</button>`}
-      ${LOST_HELP}
-    </div>` : ''}
-    ${WEB() ? `<div class="row"><button class="btn pri" data-act="qrScan">掃描 QR code 連線</button><span class="hint" style="margin:0">掃電腦版「Google 表格同步 › 電腦與手機同步」裡的 QR code</span></div>` : ''}
-    ${WEB() && eff.url && eff.token ? `<details class="f"><summary class="sub">這支手機的連線代碼（備用）</summary>
-      <div class="row mt" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${PV() ? '（隱私模式中不顯示）' : esc(c.code || '')}" aria-label="連線代碼"><button class="btn sm" data-act="copyCode" ${PV() ? 'disabled' : ''}>複製</button></div>
-      <span class="keywarn">這組代碼等於你的帳本鑰匙，請不要用 LINE 或 Email 傳送，也不要截圖。</span></details>${LOST_HELP}` : ''}
-    <form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" placeholder="或貼上另一台裝置的連線代碼（AL1- 開頭）" aria-label="貼上連線代碼"><button class="btn sm" type="submit">連線</button></form>
-    <label class="chk"><input type="checkbox" data-chg="cloudAuto" ${c.auto !== false ? 'checked' : ''}> 自動同步</label>
+// ───────── Apps Script 圖解（模擬畫面，標出要按的地方）─────────
+// 畫面上的 Google 介面文字照使用者的語言顯示（用 esc 包起來，不再經過翻譯）
+const GL = (zh, en) => esc(EN() ? en : zh);
+const HL = '#E8710A';
+function gsMark(x, y, w, h, n) {
+  return `<rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="7" fill="none" stroke="${HL}" stroke-width="3"/>` +
+    (n ? `<circle cx="${x + w + 3}" cy="${y - 3}" r="11" fill="${HL}"/><text x="${x + w + 3}" y="${y + 1}" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">${n}</text>` : '');
+}
+const gsSvg = (h, body) => `<svg class="gsvg" viewBox="0 0 640 ${h}" role="img" aria-hidden="true" font-family="Segoe UI,'Microsoft JhengHei',sans-serif">${body}</svg>`;
+// Apps Script 編輯器：marks = ['paste','save','func','run','deploy']
+function gsEditor(marks, funcName) {
+  const m = (k) => marks.indexOf(k) + 1;
+  let s = `<rect x="1" y="1" width="638" height="238" rx="10" fill="#fff" stroke="#c9ced6"/>
+    <rect x="1" y="1" width="638" height="44" rx="10" fill="#f1f3f4"/><rect x="1" y="34" width="638" height="11" fill="#f1f3f4"/>
+    <circle cx="26" cy="23" r="10" fill="#4285F4"/><text x="44" y="28" font-size="15" fill="#3c4043">Apps Script</text>
+    <text x="140" y="28" font-size="13" fill="#5f6368">${GL('未命名的專案', 'Untitled project')}</text>
+    <rect x="540" y="10" width="84" height="28" rx="6" fill="#1a73e8"/><text x="582" y="29" font-size="13" fill="#fff" text-anchor="middle">${GL('部署 ▾', 'Deploy ▾')}</text>
+    <rect x="1" y="45" width="120" height="194" fill="#f8f9fa"/><text x="14" y="72" font-size="12" fill="#5f6368">${GL('檔案', 'Files')}</text>
+    <rect x="8" y="80" width="106" height="24" rx="4" fill="#e8f0fe"/><text x="16" y="96" font-size="12" fill="#1a73e8">${GL('程式碼.gs', 'Code.gs')}</text>
+    <line x1="121" y1="84" x2="639" y2="84" stroke="#e3e5e8"/>
+    <text x="138" y="70" font-size="15" fill="#5f6368">↶  ↷</text>
+    <text x="186" y="70" font-size="15" fill="#5f6368">💾</text>
+    <text x="222" y="70" font-size="13" fill="#3c4043">▷ ${GL('執行', 'Run')}</text>
+    <text x="290" y="70" font-size="13" fill="#3c4043">${GL('偵錯', 'Debug')}</text>
+    <rect x="336" y="54" width="158" height="24" rx="4" fill="#fff" stroke="#c9ced6"/><text x="344" y="70" font-size="12" fill="#3c4043">${esc(funcName || 'doPost')}</text><text x="484" y="70" font-size="11" fill="#5f6368" text-anchor="end">▾</text>
+    <text x="508" y="70" font-size="12" fill="#5f6368">${GL('執行作業記錄', 'Execution log')}</text>`;
+  for (let i = 0; i < 6; i++) s += `<rect x="140" y="${100 + i * 20}" width="${[300, 420, 360, 250, 390, 200][i]}" height="8" rx="4" fill="#e8eaed"/>`;
+  if (m('paste')) s += gsMark(132, 94, 494, 126, m('paste'));
+  if (m('save')) s += gsMark(184, 54, 22, 22, m('save'));
+  if (m('func')) s += gsMark(336, 54, 158, 24, m('func'));
+  if (m('run')) s += gsMark(218, 54, 58, 22, m('run'));
+  if (m('deploy')) s += gsMark(540, 10, 84, 28, m('deploy'));
+  return gsSvg(240, s);
+}
+// 部署選單＋管理部署作業對話框
+function gsManage() {
+  // 依照實際的「管理部署作業」畫面：左邊選「進行中」的部署作業，右上角鉛筆編輯，版本改「新版本」
+  return gsSvg(300, `<rect x="1" y="1" width="250" height="118" rx="8" fill="#fff" stroke="#c9ced6"/>
+    <text x="18" y="32" font-size="13" fill="#3c4043">${GL('新增部署作業', 'New deployment')}</text>
+    <text x="18" y="66" font-size="13" fill="#3c4043">${GL('管理部署作業', 'Manage deployments')}</text>
+    <text x="18" y="100" font-size="13" fill="#3c4043">${GL('測試部署作業', 'Test deployments')}</text>
+    ${gsMark(10, 48, 200, 26, 1)}
+    <text x="18" y="146" font-size="11" fill="#c5221f">${GL('不要按「新增部署作業」', 'Not "New deployment"')}</text>
+    <text x="18" y="162" font-size="11" fill="#c5221f">${GL('（網址會變）', '(the URL would change)')}</text>
+    <text x="262" y="66" font-size="22" fill="${HL}">→</text>
+    <rect x="292" y="1" width="346" height="296" rx="8" fill="#fff" stroke="#c9ced6"/>
+    <text x="306" y="28" font-size="14" font-weight="600" fill="#3c4043">${GL('管理部署作業', 'Manage deployments')}</text>
+    <line x1="292" y1="40" x2="638" y2="40" stroke="#e8eaed"/><line x1="410" y1="40" x2="410" y2="297" stroke="#e8eaed"/>
+    <text x="302" y="60" font-size="11" fill="#5f6368">${GL('進行中', 'Active')}</text>
+    <rect x="296" y="68" width="110" height="26" rx="4" fill="#e8f0fe"/><text x="304" y="86" font-size="12" fill="#1967d2">${GL('未命名', 'Untitled')}</text>
+    ${gsMark(296, 68, 110, 26, 2)}
+    <text x="420" y="60" font-size="11" fill="#5f6368">${GL('設定', 'Configuration')}</text>
+    <text x="596" y="62" font-size="15" fill="#5f6368">✏️</text>${gsMark(590, 46, 26, 24, 3)}
+    <text x="420" y="94" font-size="11" fill="#5f6368">${GL('版本', 'Version')}</text>
+    <rect x="420" y="102" width="206" height="30" rx="4" fill="#fff" stroke="#c9ced6"/><text x="430" y="122" font-size="13" fill="#3c4043">${GL('新版本', 'New version')}</text><text x="618" y="122" font-size="11" fill="#5f6368" text-anchor="end">▾</text>
+    ${gsMark(420, 102, 206, 30, 4)}
+    <text x="420" y="150" font-size="11" fill="#5f6368">${GL('原本是「版本 1」，改成「新版本」', 'Was "Version 1" → "New version"')}</text>
+    <text x="420" y="186" font-size="11" fill="#5f6368">${GL('網址（不會變）', 'URL (stays the same)')}</text>
+    <rect x="420" y="194" width="206" height="24" rx="4" fill="#f1f3f4"/><text x="428" y="210" font-size="11" fill="#5f6368">https://script.google.com/…/exec</text>
+    <rect x="538" y="250" width="88" height="30" rx="6" fill="#1a73e8"/><text x="582" y="270" font-size="13" fill="#fff" text-anchor="middle">${GL('部署', 'Deploy')}</text>
+    ${gsMark(538, 250, 88, 30, 5)}`);
+}
+// 新增部署作業對話框
+function gsNewDeploy() {
+  return gsSvg(250, `<rect x="1" y="1" width="638" height="246" rx="8" fill="#fff" stroke="#c9ced6"/>
+    <text x="20" y="32" font-size="14" font-weight="600" fill="#3c4043">${GL('新增部署作業', 'New deployment')}</text>
+    <text x="20" y="70" font-size="12" fill="#5f6368">${GL('選取類型', 'Select type')}</text><text x="104" y="71" font-size="15" fill="#5f6368">⚙</text>${gsMark(100, 56, 20, 20, 1)}
+    <text x="20" y="98" font-size="13" fill="#3c4043">${GL('網頁應用程式', 'Web app')}</text>${gsMark(16, 84, 110, 20, 2)}
+    <text x="250" y="70" font-size="12" fill="#5f6368">${GL('執行身分', 'Execute as')}</text>
+    <rect x="250" y="78" width="250" height="28" rx="4" fill="#fff" stroke="#c9ced6"/><text x="260" y="97" font-size="13" fill="#3c4043">${GL('我', 'Me')}</text>${gsMark(250, 78, 250, 28, 3)}
+    <text x="250" y="132" font-size="12" fill="#5f6368">${GL('誰可以存取', 'Who has access')}</text>
+    <rect x="250" y="140" width="250" height="28" rx="4" fill="#fff" stroke="#c9ced6"/><text x="260" y="159" font-size="13" fill="#3c4043">${GL('所有人', 'Anyone')}</text>${gsMark(250, 140, 250, 28, 4)}
+    <rect x="530" y="200" width="88" height="30" rx="6" fill="#1a73e8"/><text x="574" y="220" font-size="13" fill="#fff" text-anchor="middle">${GL('部署', 'Deploy')}</text>${gsMark(530, 200, 88, 30, 5)}`);
+}
+// 授權畫面：需要授權 → 進階 → 前往（不安全）→ 允許
+function gsAuth() {
+  const box = (x, title, lines, btn, mark) => `<rect x="${x}" y="1" width="200" height="168" rx="8" fill="#fff" stroke="#c9ced6"/>
+    <text x="${x + 14}" y="28" font-size="13" font-weight="600" fill="#3c4043">${title}</text>
+    ${lines.map((l, i) => `<text x="${x + 14}" y="${56 + i * 20}" font-size="11" fill="#5f6368">${l}</text>`).join('')}
+    ${btn}${mark}`;
+  return gsSvg(172, box(1, GL('需要授權', 'Authorization required'), [GL('這個專案需要你的授權', 'This project needs your'), GL('才能存取資料。', 'permission to access data.')],
+    `<rect x="95" y="128" width="94" height="28" rx="6" fill="#1a73e8"/><text x="142" y="147" font-size="12" fill="#fff" text-anchor="middle">${GL('審查權限', 'Review permissions')}</text>`, gsMark(95, 128, 94, 28, 1)) +
+    box(220, GL('Google 尚未驗證', 'Google hasn’t verified'), [GL('這個應用程式', 'this app'), '', `<tspan fill="#1a73e8">${GL('進階', 'Advanced')}</tspan>`, `<tspan fill="#1a73e8">${GL('前往「未命名的專案」(不安全)', 'Go to Untitled project (unsafe)')}</tspan>`],
+      '', gsMark(230, 82, 40, 18, 2) + gsMark(230, 102, 180, 18, 3)) +
+    box(439, GL('允許存取你的帳戶', 'Allow access to your account'), [GL('查看、編輯雲端硬碟…', 'See and edit Drive files…'), GL('連線到外部服務', 'Connect to external services')],
+      `<rect x="555" y="128" width="70" height="28" rx="6" fill="#1a73e8"/><text x="590" y="147" font-size="12" fill="#fff" text-anchor="middle">${GL('允許', 'Allow')}</text>`, gsMark(555, 128, 70, 28, 4)));
+}
+const gStep = (n, title, body, svg) => `<li class="gstep"><div class="gtitle"><span class="snum">${n}</span><b>${title}</b></div>${body ? `<div class="sbody">${body}</div>` : ''}${svg ? `<div class="gimg">${svg}</div>` : ''}</li>`;
+// 剪貼簿一次貼不完整時：把腳本在函式之間切成幾段，分別貼到不同的 .gs 檔（Apps Script 的檔案共用同一個範圍）
+function splitScript(code, n) {
+  const lines = code.replace(/\n+$/, '').split('\n');
+  const cuts = [0];
+  for (let k = 1; k < n; k++) {
+    let at = Math.round(lines.length * k / n);
+    while (at < lines.length && !/^(function |var |\/\/ ──|\/\*\*)/.test(lines[at])) at++;
+    if (at > cuts[cuts.length - 1] && at < lines.length) cuts.push(at);
+  }
+  cuts.push(lines.length);
+  const total = cuts.length - 1;
+  const out = [];
+  for (let k = 0; k < total; k++) out.push(`// ===== 繪師委託帳本同步腳本：第 ${k + 1}／${total} 段 =====\n` + lines.slice(cuts[k], cuts[k + 1]).join('\n').replace(/\n\/\/ ===== 繪師委託帳本同步腳本 v\d+ 到這裡結束.*$/, '') + `\n// ===== 第 ${k + 1}／${total} 段到這裡結束 =====\n`);
+  return out;
+}
+const splitBox = (n) => `<div class="gtrouble" style="margin-top:8px"><b>分段貼上的做法</b><ol>
+  <li>在 Apps Script 點進「程式碼.gs」，按 Ctrl+A、Delete 清空。左側如果還有其他 .gs 檔，按 ⋮ › 刪除。</li>
+  <li>按下面「複製第 1 段」，貼到「程式碼.gs」。</li>
+  <li>在左側「檔案」旁按 <b>＋ › 指令碼</b>，新增一個檔案（名字隨意，例如「第2段」），按「複製第 2 段」貼上；其他段照做，每段一個檔案。</li>
+  <li>每段貼完捲到最下面，最後一行要是「第 N／${n} 段到這裡結束」。</li>
+  <li>按 Ctrl+S 存檔，上方不再顯示「尚未儲存變更」就成功了，再接著下一步。</li>
+</ol><div class="row mt">${Array.from({ length: n }, (_, i) => `<button type="button" class="btn sm pri" data-act="copyPart" data-i="${i}">複製第 ${i + 1} 段</button>`).join('')}</div></div>`;
+const scriptAlt = () => `<div class="row" style="margin-top:6px"><button type="button" class="btn sm" data-act="saveScript">存成檔案</button><button type="button" class="btn sm ghost" data-act="scriptSplit">貼上後不完整、存不了檔？改成分段複製</button></div><div data-splitbox></div>`;
+// 更新同步腳本（雲端硬碟備份需要第 5 版）
+function scriptUpdateGuide(reason, retry) {
+  openModal(`<h2>更新同步腳本（圖解）</h2>
+    ${reason ? `<p class="sub" style="margin:4px 0 0;white-space:pre-line">${escT(reason)}</p>` : ''}
+    <p class="hint" style="margin:6px 0 0">下圖是 Apps Script 的示意畫面，<b style="color:${HL}">橘色框</b>是要按的地方。只要做一次，大約 3 分鐘。</p>
+    <ol class="ssteps gsteps">
+      ${gStep(1, '複製新的同步腳本', '<button class="btn sm pri" data-act="copyScript">複製同步腳本</button>' + scriptAlt(), '')}
+      ${gStep(2, '打開 Apps Script，貼上並儲存', `打開你原本的 Apps Script 專案：從同步用試算表上方選單 <b>擴充功能 › Apps Script</b>，或到 <b>script.google.com</b> 的「我的專案」點開它（不要新建專案）。在程式碼區按 <b>Ctrl+A</b> 全選、<b>Ctrl+V</b> 貼上取代，再按 💾 儲存。${S.db.meta.sheetUrl ? ' <button class="btn sm" data-act="ext" data-url="' + esc(S.db.meta.sheetUrl) + '">開啟試算表 ↗</button>' : ''}`, gsEditor(['paste', 'save']))}
+      ${gStep(3, '選 setupDriveBackup，按「執行」', `工具列「執行」右邊有一個<b>下拉選單</b>（平常顯示 doPost 之類的名稱），點開選 <span class="mono">setupDriveBackup</span>，再按左邊的 <b>▷ 執行</b>。`, gsEditor(['func', 'run'], 'setupDriveBackup'))}
+      <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
+        <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
+          <ol>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v8 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
+            <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
+            <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
+            <li>還是不行就重新整理 Apps Script 頁面，再從第 2 步做一次。</li>
+          </ol></div></details></li>
+      ${gStep(4, '允許存取雲端硬碟', '第一次會跳出授權視窗：按「審查權限」並選你的 Google 帳號；出現「Google 尚未驗證」時按「進階」，再按「前往…（不安全）」；最後按「允許」。這是你自己的腳本，可以放心。', gsAuth())}
+      ${gStep(5, '部署新版本（最容易漏掉）', '<b>存檔不會更新已部署的腳本</b>：部署作業會停在當時的版本，所以每次換腳本都要做這步。右上角 <b>部署 › 管理部署作業</b>，左邊點「進行中」的那一個，右上角按鉛筆 ✏️ 編輯，「版本」從「版本 1」之類<b>改選「新版本」</b>，再按「部署」。網址不會變，不用重新貼。', gsEditor(['deploy']) + gsManage())}
+      ${gStep(6, '回到這裡再試一次', retry === 'sync' ? '<button class="btn sm pri" data-act="retrySync">再試一次：更新工作表</button>' : retry === 'oc' ? '<button class="btn sm pri" data-act="retryOc">再試一次：發布設定網頁</button>' : '<button class="btn sm pri" data-act="retryDrive">再試一次：＋ Google 雲端</button>', '')}
+    </ol>
+    <form><div class="foot"><button class="btn" type="submit">關閉</button></div></form>`, { wide: true });
+}
+// 同步頁上方：還沒連線時是「設定精靈」，連線後是「已連線＋連接其他裝置」
+const SHEETS_NEW = 'https://sheets.new';
+function setupPanel() {
+  const path = S.view.syncPath || '';
+  const s = S.db.settings.sync;
+  const card = (v, title, desc) => `<button type="button" class="pathcard ${path === v ? 'on' : ''}" data-act="syncPath" data-v="${v}" aria-pressed="${path === v}"><b>${title}</b><span>${desc}</span></button>`;
+  const step = (n, done, title, body) => `<li class="sstep ${done ? 'done' : ''}"><span class="snum">${done ? '✓' : n}</span><div class="grow"><b>${title}</b>${body ? `<div class="sbody">${body}</div>` : ''}</div></li>`;
+  return `<section class="panel mt col setup">
+    <h2>開始使用 Google 同步</h2>
+    <p class="hint" style="margin:0">資料會存到<b>你自己的</b> Google 試算表，不經過其他伺服器。設定好之後，電腦和手機的帳本會自動同步，也能產生給委託人看的公開排單網頁。</p>
+    <div class="pathcards">
+      ${card('new', '① 這是我第一台設定的裝置', '還沒有同步用的 Google 試算表，現在建立一份（約 5 分鐘）')}
+      ${card('join', '② 另一台裝置已經設定好了', '已經有一台電腦或手機在同步，把這台接上去（約 1 分鐘）')}
+    </div>
+    ${path === 'new' ? `<ol class="ssteps">
+      ${WEB() ? '<li class="hint" style="list-style:none">建議用電腦設定這一段（要在 Google 試算表裡貼程式碼），設定好再用手機掃 QR code 接上。</li>' : ''}
+      ${step(1, S.view.scriptCopied, '複製同步腳本', `<button class="btn sm pri" data-act="copyScript">複製同步腳本</button> <span class="hint">裡面已經放好你的同步密碼，不用另外輸入。</span>${scriptAlt()}`)}
+      ${step(2, S.view.sheetOpened, '開一份新的 Google 試算表', `<button class="btn sm" data-act="openNewSheet">開啟新的 Google 試算表 ↗</button> <span class="hint">名稱隨意，例如「委託進度」。</span>`)}
+      ${step(3, false, '把腳本貼進試算表', '在試算表上方選單點 <b>擴充功能 › Apps Script</b>，把原本的程式碼<b>全部刪掉</b>，貼上剛剛複製的腳本，按儲存（磁片圖示）。<div class="gimg">' + gsEditor(['paste', 'save']) + '</div>')}
+      ${step(4, false, '部署成網頁應用程式', `右上角按 <b>部署 › 新增部署作業</b>，左邊齒輪選 <b>網頁應用程式</b>：
+        <ul><li>「執行身分」選 <b>我</b></li><li>「誰可以存取」選 <b>所有人</b></li><li>按「部署」，再按「授予存取權」登入你的 Google 帳號。出現「Google 尚未驗證這個應用程式」時，點「進階」再點「前往（不安全）」，這是你自己的腳本，可以放心。</li></ul>
+        <div class="gimg">${gsEditor(['deploy'])}${gsNewDeploy()}${gsAuth()}</div>`)}
+      ${step(5, !!s.url, '貼上網頁應用程式網址', `部署完成後會顯示一個 <span class="mono">/exec</span> 結尾的網址，按「複製」後貼到這裡：
+        <form class="row mt" data-form="syncSetup" style="flex-wrap:nowrap"><input type="url" name="url" value="${esc(s.url)}" data-chg="syncUrl" placeholder="https://script.google.com/macros/s/……/exec" aria-label="網頁應用程式網址"><button class="btn pri" type="submit" ${S.syncRunning ? 'disabled' : ''}>${S.syncRunning ? '連線中…' : '連線並同步'}</button></form>
+        <div class="sub mt" data-url-hint>${syncUrlHint(s.url)}</div>`)}
+    </ol>
+    <p class="hint" style="margin:0">「所有人」的意思是知道網址的人可以呼叫這個腳本，但沒有同步密碼就不能寫入你的資料。</p>` : ''}
+    ${path === 'join' ? `<ol class="ssteps">
+      ${step(1, false, '在已經設定好的那台裝置找到連線代碼', '打開那台電腦的<b>「Google 表格同步」</b>頁，最上方「已連上你的 Google 試算表」區塊裡有<b>連線代碼</b>（<span class="mono">AL1-</span> 開頭）和 QR code。')}
+      ${WEB() ? step(2, false, '用這支手機掃 QR code', '<button class="btn sm pri" data-act="qrScan">掃描 QR code 連線</button> <span class="hint">或用手機相機直接掃電腦上的 QR code。</span>') : ''}
+      ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', `<form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" placeholder="AL1- 開頭的連線代碼" aria-label="貼上連線代碼"><button class="btn pri" type="submit">連線</button></form>
+        <span class="keywarn">連線代碼等於你的帳本鑰匙：請直接在自己的裝置之間複製貼上，不要用 LINE 或 Email 傳送。</span>`)}
+    </ol>` : ''}
   </section>`;
 }
 
+function connectedPanel() {
+  const c = S.cloud || {}, eff = c.effective || {};
+  const s = S.db.settings.sync, sm = S.db.meta;
+  const m = sm.cloud || {};
+  const status = S.cloudRunning ? '同步中…' : m.error ? `<span class="badc">同步失敗</span>：${escT(m.error)}` : m.at ? `✓ 上次同步：${esc(new Date(m.at).toLocaleString(LOC(), { hour12: false }))}` : '還沒同步過';
+  const codeRow = (label) => `<div class="f"><span>${label}</span>
+      <div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${PV() ? '（隱私模式中不顯示）' : esc(c.code || '')}" aria-label="連線代碼"><button class="btn sm" data-act="copyCode" ${PV() ? 'disabled' : ''}>複製</button></div>
+      <span class="keywarn">這組代碼等於你的帳本鑰匙，請不要用 LINE 或 Email 傳送，也不要截圖。</span></div>`;
+  return `<section class="panel mt col">
+    <div class="between"><h2>✓ 已連上你的 Google 試算表</h2><div class="row">${sm.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(sm.sheetUrl)}">開啟試算表 ↗</button>` : ''}<button class="btn pri" data-act="runCloud" ${eff.url && !S.cloudRunning ? '' : 'disabled'}>立即同步</button></div></div>
+    <div class="sub">${status}</div>
+    <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。圖片檔案不會同步，只同步文字資料（圖片請用「設定與備份」的備份）。</p>
+    <label class="chk"><input type="checkbox" data-chg="cloudAuto" ${c.auto !== false ? 'checked' : ''}> 自動同步</label>
+    ${!WEB() ? `<div class="qrbox col">
+      <h3 style="margin:0">連接手機或另一台電腦</h3>
+      <ol class="guide" style="margin:0">
+        <li><b>手機</b>：用手機瀏覽器打開 <span class="mono">${esc((S.info && S.info.webUrl) || 'https://leihutw.github.io/artist_ledger/')}</span>，到「Google 表格同步」選「另一台裝置已經設定好了」，按「掃描 QR code 連線」掃下面的 QR code（也可以直接用手機相機掃）。</li>
+        <li><b>另一台電腦</b>：在那台電腦的這一頁選「另一台裝置已經設定好了」，貼上下面的連線代碼。</li>
+      </ol>
+      ${PV() ? '<div class="sub">隱私模式中不顯示 QR code 和連線代碼（避免直播或截圖外流）</div>' : `${codeRow('這台電腦的連線代碼')}
+      ${S.qrShow ? `<div class="row" style="align-items:flex-start;gap:18px"><div class="qr" aria-label="連線 QR code">${linkQr(c.code)}</div>
+        <div class="col" style="flex:1;min-width:220px;gap:8px"><div class="hint" style="margin:0"><b>iPhone 已經把手機版加到主畫面的話</b>：請打開主畫面的 App 再掃，資料才會存在那個 App 裡。</div>
+        <div class="sub">2 分鐘後會自動隱藏。<button class="btn sm" data-act="qrHide">現在隱藏</button></div></div></div>`
+        : '<button class="btn" data-act="qrShow" style="width:max-content">顯示 QR code（給手機掃）</button>'}`}
+      ${LOST_HELP}
+    </div>` : `<details class="f"><summary class="sub">這支手機的連線代碼（要接另一台裝置時用）</summary>${codeRow('連線代碼')}</details>${LOST_HELP}`}
+    ${!s.url && !WEB() ? '<p class="hint" style="margin:0">這台電腦是用連線代碼接上的。想在這台電腦也更新 Google 表格的工作表與公開排單，可以在下方「進階設定」填入同一個 Apps Script 網址。</p>' : ''}
+  </section>`;
+}
+
+const GDRIVE = 'gdrive:'; // 備份位置清單裡代表 Google 雲端
 // ───────── 設定與備份 ─────────
 function vSettings() {
   const set = S.db.settings, lb = S.db.meta.lastBackup, info = S.info || {};
+  const hasGd = set.backupFolders.includes(GDRIVE);
   const used = (sid) => S.db.commissions.filter((c) => c.stageId === sid).length;
   return `<h1>設定與備份</h1>
   <div class="split mt">
@@ -964,21 +1157,25 @@ function vSettings() {
       ${WEB() ? `<section class="panel col">
         <h2>備份</h2>
         <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 表格同步頁），文字資料就會存一份在你的 Google 試算表。圖片不會同步，可以定期匯出備份檔存到雲端硬碟。</p>
-        <div class="row"><button class="btn pri" data-act="runBackup">匯出備份檔（含圖片）</button><button class="btn" data-act="restore">從備份檔還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
+        <div class="row"><button class="btn pri" data-act="runBackup">匯出備份檔（含圖片）</button><button class="btn" data-act="mobileDrive" ${S.backupRunning ? 'disabled' : ''}>${S.backupRunning ? '上傳中…' : '備份到 Google 雲端'}</button><button class="btn" data-act="restore">從備份檔還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
+        <p class="hint" style="margin:0">「備份到 Google 雲端」會把備份檔（含圖片）上傳到你的雲端硬碟「ArtistLedger 備份 › 手機備份」，需要先設定電腦與手機同步。要還原時，從雲端硬碟下載那個檔案，再按「從備份檔還原」。</p>
         ${S.db.meta.lastBackup ? `<div class="sub">上次匯出：${esc(new Date(S.db.meta.lastBackup.at).toLocaleString(LOC(), { hour12: false }))}</div>` : ''}
       </section>` : `<section class="panel col">
-        <div class="between"><h2>備份</h2><div class="row"><button class="btn" data-act="addBackup">＋ 新增備份位置</button><button class="btn pri" data-act="runBackup" ${set.backupFolders.length && !S.backupRunning ? '' : 'disabled'}>${S.backupRunning ? '備份中…' : '立即備份'}</button></div></div>
+        <div class="between"><h2>備份</h2><div class="row"><button class="btn" data-act="addBackup">＋ 本機資料夾</button>${hasGd ? '' : '<button class="btn" data-act="addDriveBackup">＋ Google 雲端</button>'}<button class="btn pri" data-act="runBackup" ${set.backupFolders.length && !S.backupRunning ? '' : 'disabled'}>${S.backupRunning ? '備份中…' : '立即備份'}</button></div></div>
         <p class="hint">備份會複製全部資料、修改過程圖、成品圖、設定圖和繪圖原檔。建議設兩個位置：<br>
-          ① <b>Google 雲端硬碟電腦版</b>的資料夾（例如 <span class="mono">G:\\我的雲端硬碟</span>），檔案會自動上傳到雲端，大型 PSD 也沒問題；<br>
-          ② 外接硬碟或另一顆硬碟。<br>每次修改資料一分鐘後、開機時、和每 6 小時會自動備份；只複製有變動的檔案。</p>
+          ① <b>Google 雲端</b>：直接上傳到你的雲端硬碟（我的雲端硬碟 › ArtistLedger 備份），用的是「Google 表格同步」同一個腳本，不用另外裝軟體；<br>
+          ② 外接硬碟或另一顆硬碟（也可以選 Google 雲端硬碟電腦版的資料夾）。<br>每次修改資料一分鐘後、開機時、和每 6 小時會自動備份；只複製有變動的檔案。</p>
         ${set.backupFolders.map((f) => {
           const r = lb && lb.results.find((x) => x.folder === f);
-          return `<div class="file-row"><span class="file-ico">📁</span><div class="grow" style="min-width:0"><div style="word-break:break-all">${esc(f)}</div>
-            <div class="sub" style="font-size:12px">${r ? (r.ok ? `✓ ${new Date(lb.at).toLocaleString(LOC(), { hour12: false })} 備份成功（新複製 ${r.copied} 個檔案）` : `<span class="badc">失敗：${escT(r.error)}</span>`) : '尚未備份'}</div></div>
+          const gd = f === GDRIVE;
+          const pg = S.backupProgress;
+          const prog = gd && S.backupRunning && pg && pg.where === 'gdrive' ? `上傳中 ${pg.done + 1}／${pg.total}` : '';
+          return `<div class="file-row"><span class="file-ico">${gd ? '☁️' : '📁'}</span><div class="grow" style="min-width:0"><div style="word-break:break-all">${gd ? `Google 雲端（我的雲端硬碟 › ArtistLedger 備份）${S.driveUrl ? ' <a href="#" data-act="openDrive">打開</a>' : ''}` : esc(f)}</div>
+            <div class="sub" style="font-size:12px">${prog || (r ? (r.ok ? `✓ ${new Date(lb.at).toLocaleString(LOC(), { hour12: false })} 備份成功（${gd ? '新上傳' : '新複製'} ${r.copied} 個檔案）` : `<span class="badc">失敗：${escT(r.error)}</span>`) : '尚未備份')}</div></div>
             <button class="btn sm ghost danger" data-act="rmBackup" data-v="${esc(f)}">移除</button></div>`;
         }).join('') || '<div class="warnpanel" style="padding:12px">⚠ 還沒有設定備份位置，電腦壞掉時資料和原檔都救不回來。</div>'}
         <label class="chk"><input type="checkbox" data-chg="autoBackup" ${set.autoBackup ? 'checked' : ''}> 自動備份</label>
-        <div class="row"><button class="btn" data-act="restore">從備份還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
+        <div class="row"><button class="btn" data-act="restore">從備份還原…</button>${hasGd ? '<button class="btn" data-act="restoreDrive">從 Google 雲端還原…</button>' : ''}<button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
         <p class="hint" style="margin:0">繪師帳和委託者帳會一起備份到同一個位置。</p>
       </section>`}
 
@@ -1147,6 +1344,13 @@ function closeModal(silent) {
   const had = S.modal; S.modal = null;
   if (had && had.onClose) had.onClose();
   if (S.pendingDb && !silent) { S.db = S.pendingDb; S.pendingDb = null; render(); }
+}
+function alertBox(msg, detail) {
+  return new Promise((resolve) => {
+    openModal(`<h2>${escT(msg)}</h2>${detail ? `<p class="sub" style="line-height:1.7;white-space:pre-line">${escT(detail)}</p>` : ''}
+      <form><div class="foot"><button class="btn pri" type="submit">知道了</button></div></form>`,
+    { onSubmit: () => { resolve(true); }, onClose: () => resolve(false) });
+  });
 }
 function confirmBox(msg, detail, okText = '確定') {
   return new Promise((resolve) => {
@@ -1558,8 +1762,12 @@ function vMyCard() {
     <button class="btn" data-act="cardCopy" ${filled ? '' : 'disabled'}>複製名片代碼</button>
     <button class="btn pri" data-act="cardImage" ${filled ? '' : 'disabled'}>${WEB() ? '分享／下載圖片' : '下載圖片'}</button></div></div>
   <p class="hint">做一張${ROLE_NAME()}資料卡傳給對方，${CLIENT() ? '繪師' : '委託人'}一看就知道怎麼聯絡你${CLIENT() ? '' : '、接哪些委託'}。圖片可以貼到社群或私訊；對方如果也用繪師委託帳本，到名冊按「貼上名片代碼」就會直接建立一張資料卡。</p>
+  ${filled ? `<section class="panel mt cardcode"><div class="between"><h2 style="margin:0">我的名片代碼</h2><span class="hint" style="margin:0">${(() => { try { return myCardCode().length; } catch (e) { return 0; } })()} 字</span></div>
+    <div class="row mt" style="flex-wrap:nowrap"><input type="text" readonly value="${esc(PV() ? '••••••' : myCardCode())}" aria-label="我的名片代碼" data-act="selectAll" class="mono" style="flex:1;min-width:0"><button class="btn sm pri" data-act="cardCodeOnly">複製代碼</button></div>
+    <p class="hint" style="margin:6px 0 0">把這串代碼貼給對方，對方在繪師委託帳本按「貼上名片代碼」就能加入。發布的網頁上也會附上這串代碼。</p></section>` : ''}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7">資料卡會給別人看，<b>不要放完整銀行帳號、地址或電話</b>。收款方式只寫名稱（例：郵局轉帳、VGen），帳號等成交後再私下給。</div>
   <div class="mt cardprev-wrap">${filled ? (PV() ? '<div class="panel empty">隱私模式中不顯示資料卡預覽</div>' : `<canvas id="cardprev" aria-label="資料卡預覽" role="img"></canvas>`) : '<div class="panel empty">還沒有填寫資料卡。按「開始填寫」，填好就能產生圖片和名片代碼。</div>'}</div>
+  ${filled ? ocPanel() : ''}
   <section class="panel col mt">
     <h2>收到別人的名片代碼？</h2>
     <p class="hint" style="margin:0">到「委託人名冊」按「貼上名片代碼」，或直接在這裡貼上。</p>
@@ -1568,12 +1776,32 @@ function vMyCard() {
 }
 function afterRenderCard() {
   const cv = $('#cardprev'); if (!cv) return;
-  drawCard(cv, Card.clean(myProfile(), CLIENT() ? 'client' : 'artist'));
+  const p = Card.clean(myProfile(), CLIENT() ? 'client' : 'artist');
+  drawCard(cv, p);
+  Promise.all([loadAvatar(), cardFonts(p)]).then(([img]) => { if (cv.isConnected) drawCard(cv, p, img); });
+}
+// 粉圓體是分段載入的，畫布要先把用得到的字載好才畫得出來
+function cardFonts(p) {
+  try {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    const text = JSON.stringify(p) + '繪師委託帳本・用 App 的「貼上名片代碼」可直接加入名冊接的委託風格聯繫方式社群排單與價目收款方式委託須知回覆時段資料卡開放接單…#';
+    return Promise.race([document.fonts.load('30px "Huninn"', text), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+  } catch (e) { return Promise.resolve(); }
+}
+function myCardCode() {
+  const p = myProfile();
+  return Card.encode(Object.assign({}, p, { ocCard: ocCardOf(p) }), CLIENT() ? 'client' : 'artist');
+}
+// 頭像轉成 data: 圖片再畫，匯出圖片時畫布才不會被擋
+async function loadAvatar() {
+  const a = myProfile().avatar; if (!a || !a.file) return null;
+  const img = await avImage(a.file, 1200); if (img) img._crop = avCropOf(a);
+  return img;
 }
 
 // 以 canvas 畫資料卡（1080 寬，高度依內容）
-function drawCard(cv, p) {
-  const W = 1080, PAD = 72, FONT = '"Noto Sans TC","Microsoft JhengHei","PingFang TC","Heiti TC",sans-serif';
+function drawCard(cv, p, avImg) {
+  const W = 1080, PAD = 72, FONT = '"Huninn","Noto Sans TC","Microsoft JhengHei","PingFang TC","Heiti TC",sans-serif';
   const ctx0 = cv.getContext('2d');
   const wrap = (ctx, text, max) => {
     const lines = [];
@@ -1586,6 +1814,7 @@ function drawCard(cv, p) {
   };
   const sections = [];
   if (p.role === 'artist' && p.types.length) sections.push({ h: '接的委託', chips: p.types });
+  if (p.role === 'artist' && (p.tags || []).length) sections.push({ h: '風格 TAG', chips: p.tags.map((t) => '#' + t) });
   if (p.contacts.length) sections.push({ h: '聯繫方式', rows: p.contacts.map((c) => [c.type, c.value]) });
   if (p.socials.length) sections.push({ h: '社群', rows: p.socials.map((s) => [s.platform, s.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')]) });
   if (p.role === 'artist') {
@@ -1603,8 +1832,15 @@ function drawCard(cv, p) {
       ctx.fillStyle = '#F7F5EF'; ctx.fillRect(0, 0, W, cv.height);
       ctx.fillStyle = '#1E3F3B'; ctx.fillRect(0, 0, W, header);
       ctx.fillStyle = '#2A6B60'; ctx.beginPath(); ctx.arc(PAD + 70, 150, 70, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = `700 64px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText([...p.nickname][0] || '?', PAD + 70, 154); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      if (avImg) {
+        // 置中裁成正方形再塞進圓形
+        drawAvatar(ctx, avImg, avImg._crop, PAD + 70, 150, 70);
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(PAD + 70, 150, 70, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        ctx.fillStyle = '#fff'; ctx.font = `700 64px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText([...p.nickname][0] || '?', PAD + 70, 154); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      }
+      ctx.fillStyle = '#fff';
       ctx.font = `700 60px ${FONT}`; ctx.fillText(p.nickname.slice(0, 16), PAD + 170, 140);
       ctx.font = `400 30px ${FONT}`; ctx.fillStyle = '#A9C2BD';
       ctx.fillText(p.role === 'artist' ? '繪師資料卡' : '委託者資料卡', PAD + 172, 196);
@@ -1665,14 +1901,292 @@ function drawCard(cv, p) {
   layout(cv.getContext('2d'), true);
 }
 
+// ───────── 我的設定（資料卡裡的設定圖，可做成網頁）─────────
+const OC_MAX = OcPage.MAX_SETS;
+// 委託者：我的設定（角色設定）；繪師：我的作品集（依分類放作品）＋自己的 TAG
+const OCW = () => (CLIENT() ? {
+  set: '設定', name: '設定名', namePh: '例：米可（本家設定）', img: '設定圖', pickImg: '選擇設定圖', extra: '補充資訊（文字或圖片）',
+  extraImgPh: '圖片說明（選填，例：背面、表情）', extraTxtPh: '例：身高 160cm；髮色 #3B2A4F；左眼下有痣', add: '新增一組設定', head: '我的設定',
+  hint: '放你的角色設定：設定名、設定圖，以及補充資訊（文字或圖片，按 + 增加）。可以做成網頁分享，對方也能直接匯入。', page: '設定網頁', of: '的設定', edit: '編輯設定', addBtn: '加入設定'
+} : {
+  set: '作品集', name: '分類名稱', namePh: '例：立繪、頭像、Q版', img: '代表作品', pickImg: '選擇代表作品', extra: '更多作品（圖片或說明）',
+  extraImgPh: '作品說明（選填，例：VTuber 立繪、2025 委託）', extraTxtPh: '例：這類作品的價位、交期或風格說明', add: '新增一組作品集', head: '我的作品集',
+  hint: '依分類放你的作品：分類名稱、代表作品，以及更多作品圖或說明（按 + 增加）。可以做成作品集網頁分享，委託人也能直接匯入。', page: '作品集網頁', of: '的作品集', edit: '編輯作品集', addBtn: '加入作品集'
+});
+function ocEditor() {
+  const d = S.ocDraft || [], W = OCW();
+  const img = (ref, act) => `<div class="ocimg"><img src="${esc(imgUrl(ref.file))}" alt=""><div class="row"><button type="button" class="btn sm" data-oc-act="${act}">更換</button><button type="button" class="btn sm ghost danger" data-oc-act="${act}Rm">移除</button></div></div>`;
+  return d.map((s, i) => `<div class="ocset" data-i="${i}">
+    <div class="between"><b>${W.set} ${i + 1}</b>${d.length > 1 ? '<button type="button" class="btn sm ghost danger" data-oc-act="rmSet">移除這組</button>' : ''}</div>
+    <label class="f">${W.name}<input type="text" data-oc-f="name" value="${esc(s.name)}" maxlength="40" placeholder="${W.namePh}"></label>
+    <div class="f"><span>${W.img}</span>${s.image ? img(s.image, 'pickMain') : `<button type="button" class="btn sm" data-oc-act="pickMain" style="width:max-content">${W.pickImg}</button>`}</div>
+    <div class="f"><span>${W.extra}</span>
+      <div class="ocx">${s.extras.map((x, j) => `<div class="ocxrow" data-j="${j}">${x.kind === 'image'
+        ? `<img src="${esc(imgUrl(x.image.file))}" alt=""><input type="text" data-oc-x="text" value="${esc(x.text)}" maxlength="200" placeholder="${W.extraImgPh}">`
+        : `<textarea data-oc-x="text" maxlength="1500" rows="2" placeholder="${W.extraTxtPh}">${esc(x.text)}</textarea>`}
+        <button type="button" class="btn sm ghost" data-oc-act="rmX" aria-label="移除這則補充">×</button></div>`).join('')}</div>
+      ${s.extras.length < OcPage.MAX_EXTRAS ? '<div class="row"><button type="button" class="btn sm" data-oc-act="addText">＋ 文字</button><button type="button" class="btn sm" data-oc-act="addImage">＋ 圖片</button></div>' : ''}</div>
+  </div>`).join('') + (d.length < OC_MAX ? `<button type="button" class="btn" data-oc-act="addSet" style="width:max-content">＋ ${W.add}（還可以加 ${OC_MAX - d.length} 組）</button>` : `<div class="sub">已經 ${OC_MAX} 組，最多 ${OC_MAX} 組</div>`);
+}
+// 把輸入框裡的字存回草稿（重畫之前先做）
+function ocSync(root) {
+  root.querySelectorAll('.ocset').forEach((el) => {
+    const s = S.ocDraft[+el.dataset.i]; if (!s) return;
+    s.name = el.querySelector('[data-oc-f=name]').value;
+    el.querySelectorAll('.ocxrow').forEach((r) => { const x = s.extras[+r.dataset.j]; const inp = r.querySelector('[data-oc-x=text]'); if (x && inp) x.text = inp.value; });
+  });
+}
+async function ocEditorClick(root, e) {
+  const b = e.target.closest('[data-oc-act]'); if (!b) return false;
+  ocSync(root);
+  const setEl = b.closest('.ocset'), s = setEl ? S.ocDraft[+setEl.dataset.i] : null;
+  const row = b.closest('.ocxrow'), j = row ? +row.dataset.j : -1;
+  const pickOne = async () => { const r = await api.pickFiles('refs', { images: true, single: true }); return r && r[0] ? { file: r[0].file, name: r[0].name } : null; };
+  switch (b.dataset.ocAct) {
+    case 'addSet': if (S.ocDraft.length < OC_MAX) S.ocDraft.push(Object.assign(OcPage.emptySet(), { extras: [{ id: 'x' + uid().slice(0, 8), kind: 'text', text: '' }] })); break;
+    case 'rmSet': S.ocDraft.splice(+setEl.dataset.i, 1); break;
+    case 'pickMain': { const r = await pickOne(); if (r) s.image = r; break; }
+    case 'pickMainRm': s.image = null; break;
+    case 'addText': s.extras.push({ id: 'x' + uid().slice(0, 8), kind: 'text', text: '' }); break;
+    case 'addImage': { const r = await pickOne(); if (r) s.extras.push({ id: 'x' + uid().slice(0, 8), kind: 'image', image: r, text: '' }); break; }
+    case 'rmX': s.extras.splice(j, 1); break;
+    default: return false;
+  }
+  root.querySelector('[data-oc]').innerHTML = tr(ocEditor());
+  return true;
+}
+
+// 做網頁用的資料；pub=true 時把圖片上傳到雲端硬碟（設成公開）換成網址
+async function ocBuild(pub, onStep) {
+  const p = myProfile(), sets = OcPage.cleanSets(p.oc);
+  const urls = Object.assign({}, pub ? (p.ocPub || {}) : {});
+  const keyOf = (rel) => String(rel).split('/').pop().replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60) || 'img';
+  const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
+  let n = 0;
+  const src = async (rel) => {
+    if (urls[rel]) return urls[rel];
+    if (onStep) onStep(++n, all.length);
+    const data = await api.imageData(rel, 1600);
+    if (!data) return '';
+    if (!pub) return (urls[rel] = data);
+    const m = data.match(/^data:(image\/[a-z]+);base64,(.*)$/);
+    const r = await api.ocCall({ action: 'ocImage', key: keyOf(rel), mime: m[1], data: m[2] });
+    if (!r.ok) throw new Error(r.error || '上傳失敗');
+    if (!r.url) throw new Error(OC_OLD);
+    return (urls[rel] = r.url);
+  };
+  const out = [];
+  for (const s of sets) {
+    out.push({ name: s.name, img: s.image ? await src(s.image.file) : '', extras: await Promise.all(s.extras.map(async (x) => (x.kind === 'image' ? { kind: 'image', text: x.text, img: await src(x.image.file) } : { kind: 'text', text: x.text }))) });
+  }
+  let avatar = '';
+  if (p.avatar && p.avatar.file) {
+    const c = avCropOf(p.avatar), key = `avatar:${p.avatar.file}:${c.z.toFixed(2)}:${c.x.toFixed(3)}:${c.y.toFixed(3)}`;
+    if (urls[key]) avatar = urls[key];
+    else {
+      if (onStep) onStep(++n, all.length);
+      const img = await avImage(p.avatar.file, 1200);
+      const data = img ? avCropped(img, c, 400) : '';
+      if (data && pub) {
+        const r = await api.ocCall({ action: 'ocImage', key: 'avatar-' + [...key].reduce((h, ch) => (h * 33 + ch.charCodeAt(0)) >>> 0, 5381).toString(36) + '.jpg', mime: 'image/jpeg', data: data.split(',')[1] });
+        if (!r.ok) throw new Error(r.error || '上傳失敗');
+        if (!r.url) throw new Error(OC_OLD);
+        avatar = urls[key] = r.url;
+      } else avatar = data;
+    }
+  }
+  return { data: { nickname: p.nickname, avatar, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
+}
+const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
+// 發布前先問腳本：用的是哪個網址、第幾版、有沒有雲端硬碟權限；有問題就說清楚是哪一種
+async function ocCheckScript() {
+  let r = await api.ocCall({ action: 'info' });
+  if (!r.ok || !r.info || (r.ver || 0) < (CLIENT() ? 7 : 8)) {
+    // 常見情況：Google 表格同步已經換成新專案的網址，電腦與手機同步還連著舊網址 → 換成新的再試一次
+    const c = await api.cloudGet(), su = S.db.settings.sync.url;
+    if (c && c.url && su && c.url !== su && c.token === S.db.settings.sync.token) { S.cloud = await api.cloudSet({ url: su }); r = await api.ocCall({ action: 'info' }); }
+  }
+  const url = (r && r.base) || (S.cloud && S.cloud.effective && S.cloud.effective.url) || S.db.settings.sync.url || '';
+  const where = `${I18N.L('目前連到的網址')}：${url}`;
+  if (!r.ok) {
+    const m = String(r.error || '');
+    if (/同步密碼/.test(m)) { await alertBox('同步密碼對不上', `${where}\n\n${I18N.L('這個網址的腳本裡的同步密碼，和程式裡的不一樣。請按「複製同步腳本」重新貼到 Apps Script，存檔後用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。')}`); return false; }
+    if (Sheets.needsScriptUpdate(m)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址上還是沒綁定試算表的舊版腳本（第 6 版以前）。如果你已經在新的專案部署了新版，請把新的 /exec 網址貼到「Google 表格同步」的網址欄；否則照下面步驟更新。')}`, 'oc'); return false; }
+    if (/JSON|exec|ENOTFOUND|fetch|ERR_/i.test(m)) { await alertBox('連不上同步腳本', `${where}\n\n${I18N.L('這個網址沒有回應正確的結果，常見原因是舊的 Apps Script 專案已經刪掉或停用。請到 Apps Script「部署 › 管理部署作業」複製新的「網頁應用程式」網址（/exec 結尾），貼到「Google 表格同步」的網址欄。')}\n\n${I18N.L('錯誤訊息')}：${m}`); return false; }
+    throw new Error(m || '發布失敗');
+  }
+  if (!r.info || (r.ver || 0) < (CLIENT() ? 7 : 8)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址實際執行的是舊版腳本')}（v${r.ver || '?'}）。${I18N.L('就算程式碼已經貼好新版、也存檔了，部署作業還是會停在當初部署的版本。請直接做下面第 5 步：部署 › 管理部署作業 › 點進行中的部署 › 鉛筆 ✏️ › 版本改「新版本」› 部署。')}`, 'oc'); return false; }
+  if (!r.drive) { scriptUpdateGuide(`${where}\n${I18N.L('腳本已經是新版，但還沒允許存取雲端硬碟（設定圖要放在雲端硬碟）。請做下面的第 3、4、5 步：執行 setupDriveBackup 並按「允許」，再部署新版本。')}`, 'oc'); return false; }
+  return true;
+}
+// 改了 Google 表格同步的網址：電腦與手機同步如果還連著同一個腳本的舊網址，一起換成新的
+async function followSyncUrl(old) {
+  let c = await api.cloudGet();
+  const now = S.db.settings.sync.url;
+  if (c && c.url && now && c.url !== now && (c.url === old || c.token === S.db.settings.sync.token)) c = await api.cloudSet({ url: now });
+  return c;
+}
+// 已經產生過的縮網址（記在設定裡，會跟著同步）
+const shortOf = (long) => { const m = S.db.settings.shortUrls; return (m && long && /^https:\/\/(is\.gd|tinyurl\.com)\//.test(m[long] || '')) ? m[long] : ''; };
+const ocStyleOf = () => myProfile().ocStyle || 'gallery';
+const ocBgOf = () => OcPage.okHex(myProfile().ocBg);
+// 網頁附上名片代碼；代碼產生失敗（例如資料卡還沒填）就不附
+const ocOpts = (bg, code) => { let card = code || ''; try { if (!card) card = myCardCode(); } catch (e) { card = ''; } return { bg: bg === undefined ? ocBgOf() : bg, kind: CLIENT() ? 'client' : 'artist', card, webUrl: (S.info && S.info.webUrl) || OcPage.WEB_APP }; };
+async function ocHtml(style, bg) { const { data } = await ocBuild(false); return OcPage.render(data, style || ocStyleOf(), ocOpts(bg)); }
+// 底色選單：預設色塊＋自訂顏色
+function ocBgPicker(cur, act) {
+  const sw = OcPage.BG_PRESETS.map((b) => `<button type="button" class="ocbg ${cur === b.v ? 'on' : ''}" ${act}="${b.v}" aria-pressed="${cur === b.v}" title="${escT(b.name)}" aria-label="${escT(b.name)}" style="${b.v ? `background:${b.v}` : ''}">${b.v ? '' : '<span>預設</span>'}</button>`).join('');
+  const custom = cur && !OcPage.BG_PRESETS.some((b) => b.v === cur);
+  return `<div class="ocbgs" role="group" aria-label="網頁底色">${sw}<label class="ocbg ocbg-c ${custom ? 'on' : ''}" title="自訂顏色" style="${custom ? `background:${cur}` : ''}"><input type="color" value="${cur || '#F6F2EA'}" data-ocbgc ${act.startsWith('data-act') ? 'data-chg="ocBgC"' : ''} aria-label="自訂底色"><span>${custom ? '' : '自訂'}</span></label></div>`;
+}
+// 名片代碼裡附上的設定（發布過才有圖片網址）
+function ocCardOf(p) {
+  if (!p.ocUrl) return null;
+  const u = p.ocPub || {};
+  return OcPage.cleanSets(p.oc).map((s) => ({ name: s.name, img: s.image ? u[s.image.file] || '' : '', extras: s.extras.map((x) => (x.kind === 'image' ? { img: u[x.image.file] || '', text: x.text } : { text: x.text })) }));
+}
+const OC_SWATCH = {
+  gallery: '<span class="sw sw-g"><i></i><i></i><i></i></span>',
+  tabs: '<span class="sw sw-t"><b></b><b></b><b></b><i></i></span>',
+  magazine: '<span class="sw sw-m"><i></i><b></b><i></i></span>'
+};
+function ocPanel() {
+  const p = myProfile(), sets = OcPage.cleanSets(p.oc), st = ocStyleOf(), W = OCW();
+  return `<section class="panel col mt">
+    <div class="between"><h2>我的${W.page}</h2><button class="btn" data-act="cardEdit">${sets.length ? W.edit : W.addBtn}</button></div>
+    ${!sets.length ? (CLIENT() ? `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以加入最多 ${OC_MAX} 組設定（設定名、設定圖、補充資訊），做成一頁網頁分享給繪師；對方也能把設定直接匯入名冊。</p>`
+      : `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以依分類加入最多 ${OC_MAX} 組作品集（分類名稱、代表作品、更多作品），做成作品集網頁分享給委託人；網頁上也會顯示你的 TAG 和名片代碼。</p>`) : `
+    <p class="hint" style="margin:0">把 ${sets.length} 組${W.set}做成一頁網頁。選一個樣式，可以先預覽，再匯出成網頁檔或發布到網路。</p>
+    <div class="ocstyles">${OcPage.STYLES.map((s) => `<button type="button" class="ocstyle ${st === s.id ? 'on' : ''}" data-act="ocStyle" data-v="${s.id}" aria-pressed="${st === s.id}">${OC_SWATCH[s.id]}<b>${s.name}</b><span>${s.desc}</span></button>`).join('')}</div>
+    <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」會用樣式本身的顏色；文字和卡片顏色會依底色深淺自動調整。</span></div>
+    <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
+    ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
+      ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
+      <span class="hint">改了${W.set}後按「更新網路上的網頁」。名片代碼也會附上${W.set}，對方匯入時文字和圖片會一起加進名冊。</span></div>`
+      : '<p class="hint" style="margin:0">「發布到網路」會把圖片放到你的 Google 雲端硬碟（設成知道連結的人可以看），網頁用「Google 表格同步」同一個腳本，不用另外架網站。</p>'}`}
+  </section>`;
+}
+function ocPreviewModal(style) {
+  S.ocPrevStyle = style || ocStyleOf();
+  S.ocPrevBg = ocBgOf();
+  openModal(`<div class="between"><h2>${OCW().page}預覽</h2><div class="seg" role="group" aria-label="樣式">${OcPage.STYLES.map((s) => `<button type="button" data-ocprev="${s.id}" class="${S.ocPrevStyle === s.id ? 'on' : ''}" aria-pressed="${S.ocPrevStyle === s.id}">${s.name}</button>`).join('')}</div></div>
+    <div class="row mt" style="align-items:center;gap:10px"><span class="sub">底色</span><div data-ocbgwrap>${ocBgPicker(S.ocPrevBg, 'data-ocbg')}</div></div>
+    <div class="ocframe-wrap mt"><div class="ocdev" role="group" aria-label="畫面寬度"><button type="button" data-ocw="100%" class="on">電腦</button><button type="button" data-ocw="390px">手機</button></div><iframe class="ocframe" title="設定網頁預覽" sandbox></iframe></div>
+    <form><div class="foot"><button type="button" class="btn" data-act="close">關閉</button><button class="btn pri" type="submit">用這個樣式和底色</button></div></form>`, {
+    wide: true,
+    onOpen: async (root) => {
+      const fr = root.querySelector('.ocframe');
+      let seq = 0;
+      const load = async () => { const my = ++seq; const html = await ocHtml(S.ocPrevStyle, S.ocPrevBg); if (my === seq) fr.srcdoc = html; };
+      const setBg = (v) => { S.ocPrevBg = OcPage.okHex(v); root.querySelector('[data-ocbgwrap]').innerHTML = tr(ocBgPicker(S.ocPrevBg, 'data-ocbg')); load(); };
+      root.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ocprev]');
+        if (b) { S.ocPrevStyle = b.dataset.ocprev; root.querySelectorAll('[data-ocprev]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); load(); }
+        const g = e.target.closest('[data-ocbg]');
+        if (g) setBg(g.dataset.ocbg);
+        const w = e.target.closest('[data-ocw]');
+        if (w) { fr.style.width = w.dataset.ocw; root.querySelectorAll('[data-ocw]').forEach((x) => x.classList.toggle('on', x === w)); }
+      });
+      root.addEventListener('change', (e) => { if (e.target.matches('[data-ocbgc]')) setBg(e.target.value); });
+      fr.srcdoc = '<p style="font-family:sans-serif;padding:24px;color:#888">載入中…</p>';
+      load();
+    },
+    onSubmit: async () => { S.db.settings.profile = Object.assign({}, S.db.settings.profile || myProfile(), { ocStyle: S.ocPrevStyle, ocBg: S.ocPrevBg }); S.modal = null; await commit('已套用樣式和底色'); }
+  });
+}
+
+// 資料卡頭像：選一張圖，可縮放、拖曳調整位置，顯示時裁成圓形
+// 裁切方式：z＝放大倍率（1～4），x、y＝裁切框在圖上的位置（0～1，0.5 是置中）
+const avCropOf = (a) => ({ z: Math.min(4, Math.max(1, +a.z || 1)), x: Math.min(1, Math.max(0, a.x == null ? 0.5 : +a.x)), y: Math.min(1, Math.max(0, a.y == null ? 0.5 : +a.y)) });
+function avRect(img, a) {
+  const { z, x, y } = avCropOf(a || {});
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const side = Math.min(w, h) / z;
+  return { sx: (w - side) * x, sy: (h - side) * y, side };
+}
+// 把頭像畫在 ctx 的圓形裡（cx, cy 是圓心，r 是半徑）
+function drawAvatar(ctx, img, a, cx, cy, r) {
+  const { sx, sy, side } = avRect(img, a);
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+  ctx.drawImage(img, sx, sy, side, side, cx - r, cy - r, r * 2, r * 2); ctx.restore();
+}
+async function avImage(file, max) {
+  try { const data = await api.imageData(file, max || 800); if (!data) return null; const img = new Image(); img.src = data; await img.decode(); return img; } catch (e) { return null; }
+}
+// 依裁切設定做成正方形 JPEG（設定網頁用）
+function avCropped(img, a, size) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = size || 400;
+  const { sx, sy, side } = avRect(img, a);
+  const ctx = cv.getContext('2d'); ctx.drawImage(img, sx, sy, side, side, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.9);
+}
+function avPick(nick) {
+  const a = S.avatarDraft;
+  if (!a) return `<div class="av lg" aria-hidden="true">${esc(([...String(nick || '')][0] || '?').toUpperCase())}</div>
+    <div class="col" style="gap:6px"><div class="row"><button type="button" class="btn sm" data-av-act="pick">選擇頭像</button></div>
+    <span class="hint">沒選就顯示名字的第一個字。</span></div>`;
+  const c = avCropOf(a);
+  return `<canvas class="avcrop" width="280" height="280" tabindex="0" role="img" aria-label="頭像裁切預覽：拖曳或用方向鍵移動，滑鼠滾輪或 + − 鍵縮放"></canvas>
+    <div class="col avctl" style="gap:8px">
+      <label class="avz">縮放<input type="range" min="1" max="4" step="0.01" value="${c.z}" data-av-z aria-label="頭像縮放"><output data-av-zv>${Math.round(c.z * 100)}%</output></label>
+      <label class="avz">左右<input type="range" min="0" max="1" step="0.005" value="${c.x}" data-av-x aria-label="頭像左右位置"></label>
+      <label class="avz">上下<input type="range" min="0" max="1" step="0.005" value="${c.y}" data-av-y aria-label="頭像上下位置"></label>
+      <div class="row"><button type="button" class="btn sm" data-av-act="pick">更換頭像</button><button type="button" class="btn sm ghost" data-av-act="reset">置中還原</button><button type="button" class="btn sm ghost danger" data-av-act="rm">移除</button></div>
+      <span class="hint">在圓圈上拖曳可以移動位置，滑鼠滾輪可以縮放。</span></div>`;
+}
+// 頭像編輯器：畫預覽、拖曳、滾輪、方向鍵、滑桿
+async function avBind(root) {
+  const wrap = root.querySelector('[data-avwrap]'), cv = wrap.querySelector('.avcrop');
+  if (!cv || !S.avatarDraft) return;
+  const file = S.avatarDraft.file;
+  const img = await avImage(file, 1200); if (!img || !S.avatarDraft || S.avatarDraft.file !== file) return;
+  const ctx = cv.getContext('2d');
+  const draw = () => {
+    const c = avCropOf(S.avatarDraft);
+    ctx.clearRect(0, 0, 280, 280);
+    // 圓外淡淡顯示整張圖的這一塊，方便知道裁到哪
+    const { sx, sy, side } = avRect(img, c);
+    ctx.globalAlpha = 0.25; ctx.drawImage(img, sx, sy, side, side, 0, 0, 280, 280); ctx.globalAlpha = 1;
+    drawAvatar(ctx, img, c, 140, 140, 130);
+    ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(140, 140, 130, 0, Math.PI * 2); ctx.stroke();
+    wrap.querySelector('[data-av-z]').value = c.z; wrap.querySelector('[data-av-x]').value = c.x; wrap.querySelector('[data-av-y]').value = c.y;
+    wrap.querySelector('[data-av-zv]').textContent = Math.round(c.z * 100) + '%';
+  };
+  const set = (o) => { Object.assign(S.avatarDraft, avCropOf(Object.assign({}, S.avatarDraft, o))); draw(); };
+  // 拖曳：滑鼠往右拖，圖往右跑（裁切框往左）
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => { drag = { px: e.clientX, py: e.clientY, x: S.avatarDraft.x == null ? 0.5 : S.avatarDraft.x, y: S.avatarDraft.y == null ? 0.5 : S.avatarDraft.y }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const c = avCropOf(S.avatarDraft), w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h) / c.z;
+    const scale = side / cv.getBoundingClientRect().width; // 畫面 1px 對應原圖幾 px
+    const fx = w - side > 0 ? (drag.px - e.clientX) * scale / (w - side) : 0, fy = h - side > 0 ? (drag.py - e.clientY) * scale / (h - side) : 0;
+    set({ x: drag.x + fx, y: drag.y + fy });
+  });
+  const end = () => { drag = null; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); set({ z: avCropOf(S.avatarDraft).z * (e.deltaY < 0 ? 1.08 : 1 / 1.08) }); }, { passive: false });
+  cv.addEventListener('keydown', (e) => {
+    const c = avCropOf(S.avatarDraft), st = 0.02;
+    const k = { ArrowLeft: { x: c.x - st }, ArrowRight: { x: c.x + st }, ArrowUp: { y: c.y - st }, ArrowDown: { y: c.y + st }, '+': { z: c.z * 1.08 }, '=': { z: c.z * 1.08 }, '-': { z: c.z / 1.08 } }[e.key];
+    if (k) { e.preventDefault(); set(k); }
+  });
+  wrap.querySelector('[data-av-z]').addEventListener('input', (e) => set({ z: +e.target.value }));
+  wrap.querySelector('[data-av-x]').addEventListener('input', (e) => set({ x: +e.target.value }));
+  wrap.querySelector('[data-av-y]').addEventListener('input', (e) => set({ y: +e.target.value }));
+  draw();
+}
 function formMyCard() {
   const p = myProfile(), artist = !CLIENT();
+  S.avatarDraft = p.avatar && p.avatar.file ? Object.assign({ file: p.avatar.file, name: p.avatar.name || '' }, avCropOf(p.avatar)) : null;
   const socials = p.socials.length ? p.socials : [{ platform: 'X', url: '' }];
   const contacts = p.contacts.length ? p.contacts : [{ type: 'Discord', value: '' }];
   const sRow = (s) => `<div class="subrow"><select name="sp">${optListT(PLATFORMS, s.platform)}</select><input type="text" name="su" value="${esc(s.url)}" placeholder="https:// 網址"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
   const cRow = (x) => `<div class="subrow"><select name="ct">${optListT(CONTACTS, x.type)}</select><input type="text" name="cv" value="${esc(x.value)}" placeholder="帳號、ID 或信箱"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
+  S.ocDraft = JSON.parse(JSON.stringify(p.oc && p.oc.length ? p.oc : [Object.assign(OcPage.emptySet(), { extras: [{ id: 'x' + uid().slice(0, 8), kind: 'text', text: '' }] })]));
   openModal(`<h2>編輯我的資料卡</h2>
   <form class="fgrid mt">
+    <div class="f full"><span>頭像</span><div class="avpick" data-avwrap>${avPick(p.nickname)}</div></div>
     <label class="f">顯示名稱<input type="text" name="nickname" value="${esc(p.nickname)}" maxlength="60" required></label>
     ${artist ? `<label class="f">接單狀態<select name="openStatus"><option value="">（不顯示）</option>${optListT(['開放接單', '暫停接單', '只接熟客'], p.openStatus)}</select></label>` : '<span></span>'}
     <label class="f full">一句話介紹<textarea name="intro" maxlength="200" placeholder="${artist ? '例：擅長日系厚塗、VTuber 立繪，接急件' : '例：VTuber，喜歡可愛風格，常委託頭像和表符'}">${esc(p.intro)}</textarea></label>
@@ -1684,13 +2198,28 @@ function formMyCard() {
     <div class="f full"><span>聯繫方式</span><div data-rows="c">${contacts.map(cRow).join('')}</div><button type="button" class="btn sm" data-addrow="c" style="width:max-content">＋ 新增聯繫方式</button></div>
     <div class="f full"><span>社群連結</span><div data-rows="s">${socials.map(sRow).join('')}</div><button type="button" class="btn sm" data-addrow="s" style="width:max-content">＋ 新增社群</button></div>
     <label class="f full">回覆時段<input type="text" name="replyTime" value="${esc(p.replyTime)}" placeholder="例：平日晚上 8 點後"></label>
+    ${artist ? `<label class="f full">我的 TAG（風格、題材，用逗號分隔）<input type="text" name="tags" value="${esc((p.tags || []).join(', '))}" placeholder="例：厚塗, 日系, 奇幻, 可愛, VTuber"></label>` : ''}
+    <div class="f full ocwrap"><span class="ochead">${OCW().head}（最多 ${OC_MAX} 組）</span>
+      <span class="hint">${OCW().hint}</span>
+      <div class="col" data-oc>${ocEditor()}</div></div>
     <div class="foot full"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
   </form>`, {
-    onOpen: (root) => root.addEventListener('click', (e) => {
+    wide: true,
+    onOpen: (root) => { avBind(root); root.addEventListener('click', async (e) => {
+      if (await ocEditorClick(root, e)) return;
+      const av = e.target.closest('[data-av-act]');
+      if (av) {
+        if (av.dataset.avAct === 'rm') S.avatarDraft = null;
+        else if (av.dataset.avAct === 'reset') { if (S.avatarDraft) Object.assign(S.avatarDraft, { z: 1, x: 0.5, y: 0.5 }); }
+        else { const r = await api.pickFiles('refs', { images: true, single: true }); if (r && r[0]) S.avatarDraft = { file: r[0].file, name: r[0].name, z: 1, x: 0.5, y: 0.5 }; }
+        root.querySelector('[data-avwrap]').innerHTML = tr(avPick(root.querySelector('[name=nickname]').value));
+        avBind(root);
+        return;
+      }
       const rm = e.target.closest('[data-rmrow]'); if (rm) { rm.parentElement.remove(); return; }
       const add = e.target.closest('[data-addrow]');
       if (add) root.querySelector(`[data-rows="${add.dataset.addrow}"]`).insertAdjacentHTML('beforeend', tr(add.dataset.addrow === 's' ? sRow({ platform: 'X', url: '' }) : cRow({ type: 'Discord', value: '' })));
-    }),
+    }); },
     onSubmit: async (fd) => {
       const list = (k) => String(fd.get(k) || '').split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
       const su = fd.getAll('su'), cv = fd.getAll('cv');
@@ -1700,7 +2229,7 @@ function formMyCard() {
         socials: fd.getAll('sp').map((pl, i) => ({ platform: pl, url: fixUrl(su[i]) })),
         contacts: fd.getAll('ct').map((t, i) => ({ type: t, value: cv[i] })),
         openStatus: fd.get('openStatus') || '', types: list('types'), queueUrl: fixUrl(fd.get('queueUrl')), priceUrl: fixUrl(fd.get('priceUrl')),
-        payMethods: list('payMethods'), terms: fd.get('terms') || ''
+        payMethods: list('payMethods'), terms: fd.get('terms') || '', tags: list('tags').map((t) => t.replace(/^#+/, ''))
       };
       const clean = Card.clean(raw, CLIENT() ? 'client' : 'artist');
       if (!clean.nickname) { toast('請填顯示名稱'); return false; }
@@ -1708,6 +2237,11 @@ function formMyCard() {
         if (!confirm('資料卡裡好像有一長串數字（帳號或電話？）。資料卡會給別人看，確定要放嗎？')) return false;
       }
       delete clean.role;
+      ocSync(document.getElementById('modal-root'));
+      const prev = S.db.settings.profile || {};
+      clean.oc = OcPage.cleanSets(S.ocDraft);
+      clean.ocStyle = prev.ocStyle || 'gallery'; clean.ocBg = prev.ocBg || ''; clean.ocUrl = prev.ocUrl || ''; clean.ocPub = prev.ocPub || {};
+      clean.avatar = S.avatarDraft;
       S.db.settings.profile = clean;
       S.modal = null;
       await commit('已儲存資料卡');
@@ -1719,15 +2253,30 @@ function formMyCard() {
 async function importCard(text) {
   const r = Card.decode(text);
   if (r.error) { toast(r.error, 4000); return false; }
-  const p = r.profile, { fields, note } = Card.toClientFields(p);
+  const p = r.profile, { fields, note, ocItems } = Card.toClientFields(p);
   const same = S.db.clients.find((cl) => (cl.nickname || cl.name) === p.nickname);
   const apply = async (target, isNew) => {
     if (isNew) { target = Object.assign({ id: uid(), name: '', tags: [], refs: [], refItems: [], logs: [], notes: '', createdAt: M.today(), queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' }, fields); S.db.clients.push(target); }
     else {
       // 更新：對方給的欄位蓋過去，自己的標籤、備註、紀錄保留
-      for (const [k, v] of Object.entries(fields)) { if (k === 'name') continue; if (Array.isArray(v) ? v.length : v) target[k] = v; }
+      for (const [k, v] of Object.entries(fields)) { if (k === 'name') continue; if (k === 'tags') { target.tags = [...new Set([...(target.tags || []), ...v])]; continue; } if (Array.isArray(v) ? v.length : v) target[k] = v; }
     }
     if (note) target.logs.push({ id: uid(), date: M.today(), channel: '名片代碼', text: note });
+    // 對方的設定：文字變成參考資料；設定圖下載到自己的資料夾，下載不了就存成網址
+    if (ocItems && ocItems.length) {
+      toast('正在加入對方的設定…');
+      target.refItems = target.refItems || []; target.refs = target.refs || [];
+      const have = new Set(target.refItems.map((x) => x.url || x.text));
+      for (const it of ocItems) {
+        if (it.kind === 'image') {
+          const ref = await api.ocFetchImage(it.url, it.name);
+          if (ref) { ref.caption = it.name; target.refs.push(ref); continue; }
+        }
+        const item = it.kind === 'text' ? { id: uid(), url: '', text: it.text } : { id: uid(), url: it.url, text: it.kind === 'link' ? it.text : it.name };
+        if (have.has(item.url || item.text)) continue;
+        item.addedAt = new Date().toISOString(); target.refItems.push(item);
+      }
+    }
     S.modal = null;
     await commit(isNew ? `已加入「${p.nickname}」` : `已更新「${p.nickname}」的資料卡`);
     go(`#/client/${target.id}`);
@@ -1742,6 +2291,22 @@ async function importCard(text) {
     }
   });
   return true;
+}
+// 從網頁打開的名片代碼：繪師的資料卡加到委託者帳、委託者的加到繪師帳，需要時先切換帳本
+function openCardLink(text) {
+  const d = Card.decode(text);
+  if (d.error) { toast(d.error, 4000); return; }
+  const p = d.profile, want = p.role === 'artist' ? 'client' : 'artist', who = p.role === 'artist' ? '繪師' : '委託者';
+  const bookName = want === 'client' ? '委託者帳' : '繪師帳';
+  openModal(`<h2>${who}「${esc(p.nickname)}」的名片代碼</h2>
+    <p>${want !== BOOK() ? `${who}的資料卡會加進「${bookName}」的名冊，按「加入名冊」會先切換過去。` : '要把這張資料卡加進名冊嗎？'}</p>
+    <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn pri" data-cardgo>加入名冊</button></div>`, {
+    onOpen: (root) => root.querySelector('[data-cardgo]').addEventListener('click', async () => {
+      closeModal(true);
+      if (want !== BOOK()) await switchBook(want, true);
+      await importCard(text);
+    })
+  });
 }
 function formCardImport() {
   openModal(`<h2>貼上名片代碼</h2>
@@ -2097,6 +2662,38 @@ const A = {
   openClient: (el) => go(`#/client/${el.dataset.id}`),
   zoom: (el) => { try { localStorage.setItem('al-zoom', el.dataset.v); } catch (e) { /* 忽略 */ } applyZoom(); render(); },
   cardEdit: () => formMyCard(),
+  ocStyle: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocStyle: el.dataset.v }); await commit(); },
+  ocPreview: () => ocPreviewModal(),
+  ocBgC: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocBg: OcPage.okHex(el.value) }); await commit(); },
+  ocBg: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocBg: OcPage.okHex(el.dataset.v) }); await commit(); },
+  ocOpen: async () => { await api.ocOpenHtml(await ocHtml()); },
+  ocExport: async () => { const r = await api.ocSaveHtml(await ocHtml(), `${myProfile().nickname || '我'}${OCW().of}`); if (r && r.ok) toast('已匯出網頁（圖片都包在檔案裡，可以直接傳給別人或上傳到自己的網站）', 5000); },
+  ocCopyUrl: async () => { await api.copyText(myProfile().ocUrl || ''); toast('已複製網址'); },
+  ocPublish: async () => {
+    if (S.ocBusy) return;
+    S.ocBusy = '檢查腳本…'; render();
+    try {
+      if (!(await ocCheckScript())) { S.ocBusy = ''; render(); return; }
+      S.ocBusy = '準備中…'; render();
+      const { data, urls } = await ocBuild(true, (n, total) => { S.ocBusy = `上傳圖片 ${n}／${total}…`; render(); });
+      S.ocBusy = '發布網頁…'; render();
+      // 網頁上的名片代碼用剛上傳好的圖片網址，第一次發布也能帶到設定
+      const mp = myProfile(), pubP = Object.assign({}, mp, { ocUrl: mp.ocUrl || 'pending', ocPub: urls });
+      let code = ''; try { code = Card.encode(Object.assign({}, mp, { ocCard: ocCardOf(pubP) }), CLIENT() ? 'client' : 'artist'); } catch (e) { code = ''; }
+      const html = OcPage.render(data, ocStyleOf(), ocOpts(undefined, code));
+      const r = await api.ocCall({ action: 'ocPage', html, slot: CLIENT() ? '' : 'artist', title: `${data.nickname || ''} ${OCW().of.slice(1)}` });
+      if (!r.ok) throw new Error(r.error || '發布失敗');
+      if (!r.page) throw new Error(OC_OLD);
+      const url = String(r.base).replace(/\?.*$/, '') + (CLIENT() ? '?oc=1' : '?oc=2');
+      S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocUrl: url, ocPub: urls });
+      S.ocBusy = ''; await commit(); toast(`✓ 已發布${OCW().page}`, 5000);
+    } catch (e) {
+      S.ocBusy = ''; render();
+      if (e.message === OC_OLD || /setupDriveBackup/.test(e.message)) scriptUpdateGuide(OC_OLD, 'oc');
+      else if (Sheets.needsScriptUpdate(e.message)) scriptUpdateGuide(Sheets.explainSyncError(e.message).cause, 'oc');
+      else await alertBox('沒有發布成功', e.message);
+    }
+  },
   evNew: (el) => formEvent(null, el.dataset.kind, el.dataset.date || ''),
   evOpen: (el) => { const e = evOf(el.dataset.id); if (e) formEvent(e); },
   evFilter: (el) => { S.view.evFilter = el.dataset.v; render(); },
@@ -2111,12 +2708,15 @@ const A = {
   cardPaste: () => formCardImport(),
   cardCopy: async () => {
     const p = myProfile();
-    await api.copyText(`${p.nickname} 的${ROLE_NAME()}資料卡（繪師委託帳本名片代碼，貼到 App 就能加入名冊）\n${Card.encode(p, CLIENT() ? 'client' : 'artist')}`);
+    await api.copyText(`${p.nickname} 的${ROLE_NAME()}資料卡（繪師委託帳本名片代碼，貼到 App 就能加入名冊）\n${myCardCode()}`);
     toast('已複製名片代碼，貼給對方就好');
   },
+  cardCodeOnly: async () => { await api.copyText(myCardCode()); toast('已複製名片代碼'); },
+  selectAll: (el) => { try { el.select(); } catch (e) {} },
   cardImage: async () => {
-    const cv = document.createElement('canvas');
-    drawCard(cv, Card.clean(myProfile(), CLIENT() ? 'client' : 'artist'));
+    const cv = document.createElement('canvas'); const cp = Card.clean(myProfile(), CLIENT() ? 'client' : 'artist');
+    await cardFonts(cp);
+    drawCard(cv, cp, await loadAvatar());
     const r = await api.saveImage(`${myProfile().nickname || '我'}-資料卡.png`, cv.toDataURL('image/png'));
     if (r && r.ok) toast(r.shared ? '已開啟分享' : '已存好資料卡圖片');
   },
@@ -2269,7 +2869,24 @@ const A = {
   delLog: async (el) => { const cl = client(el.dataset.owner); cl.logs = cl.logs.filter((l) => l.id !== el.dataset.lid); await commit(); },
 
   addBackup: async () => { const r = await api.addBackupFolder(); if (r && r.error) toast(r.error); else if (r) { S.db = await api.getDb(); render(); toast('已新增備份位置，開始備份…'); A.runBackup(); } },
-  rmBackup: async (el) => { S.db.settings.backupFolders = S.db.settings.backupFolders.filter((f) => f !== el.dataset.v); await commit('已移除備份位置（已備份的檔案不會被刪）'); },
+  addDriveBackup: async () => {
+    toast('正在確認 Google 雲端…');
+    const r = await api.addDriveBackup();
+    if (r && r.error) { if (/setupDriveBackup/.test(r.error)) scriptUpdateGuide('同步腳本需要更新到新版，才能備份到 Google 雲端。'); else await alertBox('還不能備份到 Google 雲端', r.error); return; }
+    S.driveUrl = r.url; S.db = await api.getDb(); render(); toast('已新增 Google 雲端備份，開始上傳…'); A.runBackup();
+  },
+  mobileDrive: async () => {
+    S.backupRunning = true; render();
+    const r = await api.driveBackup();
+    S.backupRunning = false; S.db = await api.getDb(); render();
+    if (r.ok) toast('已備份到 Google 雲端（ArtistLedger 備份 › 手機備份）', 5000); else await alertBox('沒有備份成功', r.error);
+  },
+  scriptGuide: () => scriptUpdateGuide(''),
+  retryDrive: () => { closeModal(); A.addDriveBackup(); },
+  retryOc: () => { closeModal(); A.ocPublish(); },
+  openDrive: () => { if (S.driveUrl) api.openExternal(S.driveUrl); },
+  restoreDrive: async () => { const r = await api.restoreDrive(); S.backupRunning = false; if (r.ok) { S.db = await api.getDb(); render(); toast('已從 Google 雲端還原，原本的資料保留在：' + r.previous, 6000); } else { render(); if (r.error) toast(r.error, 6000); } },
+  rmBackup: async (el) => { const r = await api.removeBackup(el.dataset.v); S.db = await api.getDb(); render(); toast(r && r.error ? r.error : '已移除備份位置（已備份的檔案不會被刪）'); },
   runBackup: async () => {
     S.backupRunning = true; render();
     const r = await api.runBackup();
@@ -2306,7 +2923,14 @@ const A = {
     await commit('已刪除階段');
   },
 
+  syncGuide: () => { const e = S.db.meta.lastSyncError; scriptUpdateGuide(e ? Sheets.explainSyncError(e.message).cause : '', 'sync'); },
+  retrySync: () => { closeModal(); A.runSync(); },
+  syncAutoOff: async () => { S.db.settings.sync.auto = false; await commit('已關掉自動同步，需要時按「更新工作表」'); },
   runSync: async () => {
+    // 網址還在輸入框裡、還沒存（沒有離開輸入框）就先存起來
+    const inp = $('[data-chg="syncUrl"]');
+    if (inp && inp.value.trim() !== S.db.settings.sync.url) { const old = S.db.settings.sync.url; S.db.settings.sync.url = inp.value.trim(); await commit(); S.cloud = await followSyncUrl(old); }
+    if (!S.db.settings.sync.url) { toast('請先貼上 Apps Script 網址'); return; }
     S.syncRunning = true; render();
     const r = await api.runSync();
     S.syncRunning = false; S.db = await api.getDb(); S.syncPreview = null; render();
@@ -2318,6 +2942,22 @@ const A = {
   },
   openPublic: () => api.openPublicPage(),
   exportPublic: async () => { const r = await api.exportPublicPage(); if (r.ok) toast('已匯出排單網頁'); },
+  copyShort: async (el) => {
+    const long = el.dataset.url; if (!long) return;
+    const have = shortOf(long);
+    if (have) { await api.copyText(have); toast(`已複製縮網址 ${have}`); return; }
+    el.disabled = true; const old = el.textContent; el.textContent = I18N.L('產生中…');
+    try {
+      const r = api.shorten ? await api.shorten(long) : { ok: false, error: '這個版本不支援縮網址' };
+      if (!r || !r.ok) throw new Error((r && r.error) || '縮網址失敗');
+      const map = Object.assign({}, S.db.settings.shortUrls || {}); map[long] = r.short;
+      // 只留最近的 10 個
+      const keys = Object.keys(map); keys.slice(0, Math.max(0, keys.length - 10)).forEach((k) => delete map[k]);
+      S.db.settings.shortUrls = map;
+      await api.copyText(r.short);
+      await commit(`已複製縮網址 ${r.short}`);
+    } catch (e) { el.disabled = false; el.textContent = old; toast(e.message, 5000); }
+  },
   copyPublicUrl: async () => { await api.copyText(S.db.settings.sync.url); toast('已複製公開網址'); },
   rmAccount: async (el) => {
     const used = S.db.commissions.some((c) => c.payments.some((p) => p.account === el.dataset.id));
@@ -2325,12 +2965,27 @@ const A = {
     S.db.settings.payAccounts = S.db.settings.payAccounts.filter((a) => a.id !== el.dataset.id);
     await commit('已刪除收款帳戶');
   },
+  saveScript: async () => {
+    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); }
+    const r = await api.saveScript(await api.syncScript());
+    if (r && r.ok) toast(WEB() ? '已下載同步腳本，打開後全選複製，再貼到 Apps Script' : '已存好並打開同步腳本：在記事本按 Ctrl+A、Ctrl+C，再到 Apps Script 貼上', 6000);
+  },
+  scriptSplit: async (el) => {
+    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); }
+    S.scriptParts = splitScript(await api.syncScript(), 3);
+    const box = el.closest('.modal, main, body').querySelector('[data-splitbox]') || document.querySelector('[data-splitbox]');
+    if (box) box.innerHTML = tr(splitBox(S.scriptParts.length));
+  },
+  copyPart: async (el) => { const i = +el.dataset.i; await api.copyText(S.scriptParts[i]); el.textContent = I18N.L(`已複製第 ${i + 1} 段`); toast(`已複製第 ${i + 1} 段，貼到對應的檔案`); },
   copyScript: async () => {
-    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); render(); }
+    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); }
     const code = await api.syncScript();
     await api.copyText(code);
+    S.view.scriptCopied = true; render();
     toast('已複製同步腳本，到 Apps Script 貼上即可');
-  }
+  },
+  syncPath: (el) => { S.view.syncPath = S.view.syncPath === el.dataset.v ? '' : el.dataset.v; render(); },
+  openNewSheet: () => { S.view.sheetOpened = true; api.openExternal(SHEETS_NEW); render(); }
 };
 
 // 欄位變更
@@ -2388,7 +3043,7 @@ const C = {
     touch(c); await commit();
   },
   msDone: async (el) => { const c = comm(el.dataset.owner); const m = c.milestones.find((x) => x.id === el.dataset.mid); m.done = el.checked; touch(c); await commit(); },
-  syncUrl: async (el) => { S.db.settings.sync.url = el.value.trim(); await commit('已儲存網址'); S.cloud = await api.cloudGet(); render(); },
+  syncUrl: async (el) => { const old = S.db.settings.sync.url; S.db.settings.sync.url = el.value.trim(); await commit('已儲存網址'); S.cloud = await followSyncUrl(old); render(); },
   cloudAuto: async (el) => { S.cloud = await api.cloudSet({ auto: el.checked }); },
   syncAuto: async (el) => { S.db.settings.sync.auto = el.checked; await commit(); },
   syncSheet: async (el) => { S.db.settings.sync.sheets[el.dataset.k] = el.checked; await commit(); },
@@ -2445,6 +3100,13 @@ document.addEventListener('change', (e) => {
   if (el && C[el.dataset.chg]) C[el.dataset.chg](el);
 });
 document.addEventListener('input', (e) => {
+  // 貼上同步網址後，不用先離開輸入框，「立即同步」就能按
+  if (e.target.matches && e.target.matches('[data-chg="syncUrl"]')) {
+    const v = e.target.value.trim();
+    document.querySelectorAll('[data-act="runSync"]').forEach((b) => { b.disabled = !v || S.syncRunning; });
+    const h = $('[data-url-hint]'); if (h) h.innerHTML = tr(syncUrlHint(v));
+    return;
+  }
   const el = e.target.closest('[data-input]');
   if (!el) return;
   S.view[el.dataset.input] = el.value;
@@ -2467,6 +3129,20 @@ document.addEventListener('submit', async (e) => {
     const label = String(fd.get('label') || '').trim(); if (!label) { toast('請填帳戶名稱'); return; }
     S.db.settings.payAccounts.push({ id: 'acc_' + uid().slice(0, 8), label, detail: String(fd.get('detail') || '').trim() });
     await commit('已新增收款帳戶');
+  }
+  if (f.dataset.form === 'syncSetup') {
+    const url = String(fd.get('url') || '').trim();
+    if (!url) { toast('請先貼上 Apps Script 網址'); return; }
+    if (!S.db.settings.sync.token) { toast('請先做第 1 步「複製同步腳本」'); return; }
+    const old = S.db.settings.sync.url; S.db.settings.sync.url = url; await commit(); S.cloud = await followSyncUrl(old);
+    S.syncRunning = true; render();
+    const r = await api.runSync();
+    S.syncRunning = false; S.db = await api.getDb(); S.syncPreview = null;
+    if (!r.ok) { render(); await alertBox('還沒連上', `${r.error}\n\n請確認：部署時「誰可以存取」選了「所有人」、貼的是 /exec 結尾的網址，而且腳本是剛剛複製的那一份。`); return; }
+    S.cloud = await api.cloudGet(); S.view.syncPath = ''; render();
+    toast('✓ 已連上你的 Google 試算表，開始同步…', 5000);
+    A.runCloud();
+    return;
   }
   if (f.dataset.form === 'cloudCode') {
     const r = await api.cloudSet({ code: String(fd.get('code') || '') });
@@ -2547,11 +3223,16 @@ window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; re
     if (S.modal) { S.pendingDb = db; return; }
     S.db = db; S.syncPreview = null; render();
   });
-  api.onNav((r) => { location.hash = r.replace(/^#?/, '#'); });
+  api.onNav((r) => { location.hash = r.replace(/^#?/, '#'); if (/sync\/why/.test(r)) showSyncWhy(); });
   api.onSyncState((s) => { S.syncRunning = s.running; if (!S.modal) sideStatus(); });
-  api.onBackupState((s) => { S.backupRunning = s.running; if (!S.modal) sideStatus(); });
+  api.onBackupState((s) => {
+    S.backupRunning = s.running; S.backupProgress = s.progress || null;
+    if (!S.modal) { sideStatus(); if (/^#\/settings/.test(location.hash) && !(document.activeElement && document.activeElement.matches('input,textarea,select'))) render(); }
+  });
+  if (api.driveBackupUrl) api.driveBackupUrl().then((u) => { S.driveUrl = u; }).catch(() => {});
   if (!location.hash) history.replaceState(null, '', '#/overview');
   applyLang();
   render();
+  if (/^#\/sync\/why/.test(location.hash)) showSyncWhy();
   if (!S.db.settings.setupDone) setupWizard();
 })();

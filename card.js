@@ -10,7 +10,7 @@ const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u
 const okUrl = (u) => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href.slice(0, 400) : ''; } catch (e) { return ''; } };
 
 function emptyProfile() {
-  return { nickname: '', intro: '', openStatus: '', types: [], queueUrl: '', priceUrl: '', terms: '', socials: [], contacts: [], replyTime: '', payMethods: [], showTypes: true };
+  return { nickname: '', intro: '', openStatus: '', types: [], queueUrl: '', priceUrl: '', terms: '', socials: [], contacts: [], replyTime: '', payMethods: [], showTypes: true, tags: [] };
 }
 
 // 只留下允許的欄位，長度與數量都有上限
@@ -24,6 +24,15 @@ function clean(p, role) {
     socials: (Array.isArray(p.socials) ? p.socials : []).slice(0, LIM.list).map((s) => ({ platform: str(s && s.platform, 20), url: okUrl(s && s.url) })).filter((s) => s.url),
     contacts: (Array.isArray(p.contacts) ? p.contacts : []).slice(0, LIM.list).map((c) => ({ type: str(c && c.type, 20), value: str(c && c.value, LIM.short) })).filter((c) => c.value)
   };
+  // 我的設定：只放文字和已經公開的圖片網址（Google 雲端硬碟），不放圖片本身
+  const ocUrl = okUrl(p.ocUrl);
+  if (ocUrl) out.ocUrl = ocUrl;
+  const oc = (Array.isArray(p.ocCard) ? p.ocCard : []).slice(0, 5).map((s) => ({
+    name: str(s && s.name, 40),
+    img: okUrl(s && s.img).startsWith('https://') ? okUrl(s.img) : '',
+    extras: (Array.isArray(s && s.extras) ? s.extras : []).slice(0, 8).map((x) => (x && x.img ? { img: okUrl(x.img).startsWith('https://') ? okUrl(x.img) : '', text: str(x.text, 100) } : { text: str(x && x.text, 400) })).filter((x) => x.img || x.text)
+  })).filter((s) => s.name || s.img || s.extras.length);
+  if (oc.length) out.ocCard = oc;
   if (out.role === 'artist') {
     Object.assign(out, {
       openStatus: ['開放接單', '暫停接單', '只接熟客'].includes(p.openStatus) ? p.openStatus : '',
@@ -31,7 +40,9 @@ function clean(p, role) {
       queueUrl: okUrl(p.queueUrl), priceUrl: okUrl(p.priceUrl),
       terms: str(p.terms, LIM.long),
       // 收款方式只寫名稱（例：郵局轉帳、VGen），完整帳號請私下給
-      payMethods: (Array.isArray(p.payMethods) ? p.payMethods : []).slice(0, LIM.list).map((m) => str(m, 40)).filter(Boolean)
+      payMethods: (Array.isArray(p.payMethods) ? p.payMethods : []).slice(0, LIM.list).map((m) => str(m, 40)).filter(Boolean),
+      // 繪師自己的風格 TAG（例：厚塗、日系）
+      tags: (Array.isArray(p.tags) ? p.tags : []).slice(0, 20).map((t) => str(t, 24).replace(/^#+/, '')).filter(Boolean)
     });
   }
   return out;
@@ -77,11 +88,22 @@ function toClientFields(p) {
   if (p.role === 'artist') {
     Object.assign(f, {
       openStatus: p.openStatus || '', queueUrl: p.queueUrl || '', priceUrl: p.priceUrl || '',
-      terms: p.terms || '', payMethods: (p.payMethods || []).map((label) => ({ label, detail: '' }))
+      terms: p.terms || '', payMethods: (p.payMethods || []).map((label) => ({ label, detail: '' })),
+      tags: (p.tags || []).slice()
     });
   }
-  const extra = [p.intro && `自我介紹：${p.intro}`, p.role === 'artist' && p.types && p.types.length && `接的類型：${p.types.join('、')}`].filter(Boolean).join('\n');
-  return { fields: f, note: extra };
+  // 設定：每組變成一筆文字參考；圖片網址另外列出，由呼叫的人決定要不要下載
+  const ocItems = [];
+  for (const s of (p.ocCard || [])) {
+    const word = p.role === 'artist' ? '作品' : '設定';
+    const txt = [`【${s.name || word}】`, ...s.extras.filter((x) => !x.img).map((x) => x.text)].join('\n');
+    ocItems.push({ kind: 'text', text: txt });
+    if (s.img) ocItems.push({ kind: 'image', url: s.img, name: s.name || (p.role === 'artist' ? '作品' : '設定圖') });
+    s.extras.filter((x) => x.img).forEach((x, i) => ocItems.push({ kind: 'image', url: x.img, name: `${s.name || word}-${x.text || (p.role === 'artist' ? '作品' : '補充') + (i + 1)}` }));
+  }
+  if (p.ocUrl) ocItems.unshift({ kind: 'link', url: p.ocUrl, text: p.role === 'artist' ? '作品集網頁' : '設定網頁' });
+  const extra = [p.intro && `自我介紹：${p.intro}`, p.role === 'artist' && p.types && p.types.length && `接的類型：${p.types.join('、')}`, p.role === 'artist' && p.tags && p.tags.length && `風格 TAG：${p.tags.map((t) => '#' + t).join(' ')}`].filter(Boolean).join('\n');
+  return { fields: f, note: extra, ocItems };
 }
 
 const API = { PREFIX, emptyProfile, clean, encode, decode, toClientFields };
