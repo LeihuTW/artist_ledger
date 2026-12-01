@@ -5,14 +5,14 @@
 - **繪師帳**：記錄接到的委託、收款、死線，可以做公開排單。
 - **委託者帳**：記錄你委託繪師的進度、付款、交稿日，並為每位繪師建一張資料卡（排單頁、價目表、收款方式）。
 
-目前版本：**1.6.1**｜製作人 肯茲｜問題回報：leihustore@gmail.com
+目前版本：**1.6.2**｜製作人 肯茲｜問題回報：leihustore@gmail.com
 
 ## 下載
 
 | 版本 | 下載 | 說明 |
 |---|---|---|
-| Windows 安裝版 | [ArtistLedger-Setup-1.6.1.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.6.1.exe) | 一般使用者選這個 |
-| Windows 免安裝版 | [ArtistLedger-Portable-1.6.1.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.6.1.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
+| Windows 安裝版 | [ArtistLedger-Setup-1.6.2.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.6.2.exe) | 一般使用者選這個 |
+| Windows 免安裝版 | [ArtistLedger-Portable-1.6.2.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.6.2.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
 | 網頁版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手機瀏覽器打開，加到主畫面 |
 
 檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。
@@ -39,19 +39,19 @@
 ## 電腦版（Windows 10／11）
 
 ### 安裝版
-1. 下載 `ArtistLedger-Setup-1.6.1.exe` 並執行。
+1. 下載 `ArtistLedger-Setup-1.6.2.exe` 並執行。
 2. Windows 若跳出「Windows 已保護您的電腦」，按「其他資訊 › 仍要執行」（程式沒有付費的程式碼簽章，所以會出現這個提示）。
 3. 不需要系統管理員權限。資料存在「文件\ArtistLedger」，解除安裝時不會刪除。
 4. 第一次開啟會有設定精靈，記得到「設定與備份」加一個備份位置。
 
 ### 免安裝版
-1. 下載 `ArtistLedger-Portable-1.6.1.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
+1. 下載 `ArtistLedger-Portable-1.6.2.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
 2. 之後執行資料夾裡的 `ArtistLedger.exe`。資料存在同資料夾的 `data`，整個資料夾可以帶著走。
 3. 請不要刪掉資料夾裡的 `portable.txt`，也不要放在「Program Files」。
 4. 免安裝版沒有開始功能表捷徑，Windows 可能不會跳提醒，到「設定與備份」按「建立桌面與開始功能表捷徑」即可。
 
 ### 從舊版升級
-直接安裝新版即可，資料不會消失。若有用 Google 表格同步，請到「Google 表格同步」頁重新複製同步腳本，貼到 Apps Script 全部取代並存檔，再到「部署 › 管理部署作業 › ✏️ 編輯 › 版本：新版本 › 部署」。**只存檔不會更新網址上跑的版本，一定要部署新版本。** 1.6.1 的作品集網頁與手機版縮網址需要第 8 版腳本。
+直接安裝新版即可，資料不會消失。若有用 Google 表格同步，請到「Google 表格同步」頁重新複製同步腳本，貼到 Apps Script 全部取代並存檔，再到「部署 › 管理部署作業 › ✏️ 編輯 › 版本：新版本 › 部署」。**只存檔不會更新網址上跑的版本，一定要部署新版本。** 1.6.2 的作品集網頁與手機版縮網址需要第 8 版腳本。
 
 ## 網頁版本
 
@@ -94,7 +94,7 @@
 ### 作品集／設定網頁
 1. 在「我的資料卡」按「編輯資料卡」，繪師在最下面加「我的作品集」（分類名稱、代表作品、更多作品）並填「我的 TAG」；委託者加「我的設定」。
 2. 回到「我的資料卡」選網頁樣式和底色，按「預覽網頁」。
-3. 按「發布到網路」（需要 Google 表格同步，圖片會放在你的 Google 雲端硬碟），之後按「複製」或「複製縮網址」分享。
+3. 按「發布到網路」（需要 Google 表格同步；圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人查不到你的 Google 帳號），之後按「複製」或「複製縮網址」分享。
 4. 也可以按「下載 PDF」（A4）或「下載 PNG」（整頁長圖），存成檔案傳給別人或印出來。
 5. 網頁最下方會附上你的名片代碼：對方按「用繪師委託帳本打開」會直接開啟電腦版加入名冊；手機會開網頁版；沒有安裝時可以改用網頁版，或到這裡下載。
 
