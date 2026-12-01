@@ -1959,9 +1959,10 @@ async function ocEditorClick(root, e) {
 // 做網頁用的資料；pub=true 時把圖片上傳到雲端硬碟（設成公開）換成網址
 async function ocBuild(pub, onStep) {
   const p = myProfile(), sets = OcPage.cleanSets(p.oc);
-  const urls = Object.assign({}, pub ? (p.ocPub || {}) : {});
-  const keyOf = (rel) => String(rel).split('/').pop().replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60) || 'img';
+  const urls = {};
   const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
+  // 發布的網頁連同圖片要在 2MB 內（同步腳本的上限），依張數分配每張大小；頭像另外很小
+  const budget = Math.max(20000, Math.floor(1700000 / Math.max(1, all.length)));
   let n = 0;
   const src = async (rel) => {
     if (urls[rel]) return urls[rel];
@@ -1969,11 +1970,7 @@ async function ocBuild(pub, onStep) {
     const data = await api.imageData(rel, 1600);
     if (!data) return '';
     if (!pub) return (urls[rel] = data);
-    const m = data.match(/^data:(image\/[a-z]+);base64,(.*)$/);
-    const r = await api.ocCall({ action: 'ocImage', key: keyOf(rel), mime: m[1], data: m[2] });
-    if (!r.ok) throw new Error(r.error || '上傳失敗');
-    if (!r.url) throw new Error(OC_OLD);
-    return (urls[rel] = r.url);
+    return (urls[rel] = await jpegUnder(data, budget));
   };
   const out = [];
   for (const s of sets) {
@@ -1986,13 +1983,8 @@ async function ocBuild(pub, onStep) {
     else {
       if (onStep) onStep(++n, all.length);
       const img = await avImage(p.avatar.file, 1200);
-      const data = img ? avCropped(img, c, 400) : '';
-      if (data && pub) {
-        const r = await api.ocCall({ action: 'ocImage', key: 'avatar-' + [...key].reduce((h, ch) => (h * 33 + ch.charCodeAt(0)) >>> 0, 5381).toString(36) + '.jpg', mime: 'image/jpeg', data: data.split(',')[1] });
-        if (!r.ok) throw new Error(r.error || '上傳失敗');
-        if (!r.url) throw new Error(OC_OLD);
-        avatar = urls[key] = r.url;
-      } else avatar = data;
+      const data = img ? avCropped(img, c, pub ? 240 : 400) : '';
+      avatar = urls[key] = data;
     }
   }
   return { data: { nickname: p.nickname, avatar, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
@@ -2016,7 +2008,6 @@ async function ocCheckScript() {
     throw new Error(m || '發布失敗');
   }
   if (!r.info || (r.ver || 0) < (CLIENT() ? 7 : 8)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址實際執行的是舊版腳本')}（v${r.ver || '?'}）。${I18N.L('就算程式碼已經貼好新版、也存檔了，部署作業還是會停在當初部署的版本。請直接做下面第 5 步：部署 › 管理部署作業 › 點進行中的部署 › 鉛筆 ✏️ › 版本改「新版本」› 部署。')}`, 'oc'); return false; }
-  if (!r.drive) { scriptUpdateGuide(`${where}\n${I18N.L('腳本已經是新版，但還沒允許存取雲端硬碟（設定圖要放在雲端硬碟）。請做下面的第 3、4、5 步：執行 setupDriveBackup 並按「允許」，再部署新版本。')}`, 'oc'); return false; }
   return true;
 }
 // 改了 Google 表格同步的網址：電腦與手機同步如果還連著同一個腳本的舊網址，一起換成新的
@@ -2039,11 +2030,29 @@ function ocBgPicker(cur, act) {
   const custom = cur && !OcPage.BG_PRESETS.some((b) => b.v === cur);
   return `<div class="ocbgs" role="group" aria-label="網頁底色">${sw}<label class="ocbg ocbg-c ${custom ? 'on' : ''}" title="自訂顏色" style="${custom ? `background:${cur}` : ''}"><input type="color" value="${cur || '#F6F2EA'}" data-ocbgc ${act.startsWith('data-act') ? 'data-chg="ocBgC"' : ''} aria-label="自訂底色"><span>${custom ? '' : '自訂'}</span></label></div>`;
 }
-// 名片代碼裡附上的設定（發布過才有圖片網址）
+// 名片代碼裡附上的設定：只放文字（圖片包在網頁裡，不放雲端硬碟網址，避免被反查帳號）
 function ocCardOf(p) {
   if (!p.ocUrl) return null;
-  const u = p.ocPub || {};
-  return OcPage.cleanSets(p.oc).map((s) => ({ name: s.name, img: s.image ? u[s.image.file] || '' : '', extras: s.extras.map((x) => (x.kind === 'image' ? { img: u[x.image.file] || '', text: x.text } : { text: x.text })) }));
+  return OcPage.cleanSets(p.oc).map((s) => ({ name: s.name, img: '', extras: s.extras.filter((x) => x.kind !== 'image').map((x) => ({ text: x.text })) }));
+}
+// 發布用：把圖片壓縮成 JPEG 直接放進網頁。整頁要在 1.8MB 內，依圖片張數分配每張的大小
+function jpegUnder(dataUrl, budget) {
+  return new Promise((res) => {
+    const img = new Image();
+    img.onload = () => {
+      for (const max of [1400, 1200, 1000, 800, 640, 480, 360]) {
+        for (const q of [0.82, 0.7, 0.58]) {
+          const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+          const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(img.naturalWidth * sc)); cv.height = Math.max(1, Math.round(img.naturalHeight * sc));
+          const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+          const out = cv.toDataURL('image/jpeg', q);
+          if (out.length <= budget || (max === 360 && q === 0.58)) { res(out); return; }
+        }
+      }
+    };
+    img.onerror = () => res('');
+    img.src = dataUrl;
+  });
 }
 const OC_SWATCH = {
   gallery: '<span class="sw sw-g"><i></i><i></i><i></i></span>',
@@ -2062,8 +2071,8 @@ function ocPanel() {
     <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
     ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
-      <span class="hint">改了${W.set}後按「更新網路上的網頁」。名片代碼也會附上${W.set}，對方匯入時文字和圖片會一起加進名冊。</span></div>`
-      : '<p class="hint" style="margin:0">「發布到網路」會把圖片放到你的 Google 雲端硬碟（設成知道連結的人可以看），網頁用「Google 表格同步」同一個腳本，不用另外架網站。</p>'}`}
+      <span class="hint">改了${W.set}後按「更新網路上的網頁」。名片代碼會附上${W.set}的文字和網頁網址，圖片請對方到網頁上看。</span></div>`
+      : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`}
   </section>`;
 }
 function ocPreviewModal(style) {
@@ -2687,17 +2696,18 @@ const A = {
     try {
       if (!(await ocCheckScript())) { S.ocBusy = ''; render(); return; }
       S.ocBusy = '準備中…'; render();
-      const { data, urls } = await ocBuild(true, (n, total) => { S.ocBusy = `上傳圖片 ${n}／${total}…`; render(); });
+      const { data, urls } = await ocBuild(true, (n, total) => { S.ocBusy = `壓縮圖片 ${n}／${total}…`; render(); });
       S.ocBusy = '發布網頁…'; render();
       // 網頁上的名片代碼用剛上傳好的圖片網址，第一次發布也能帶到設定
-      const mp = myProfile(), pubP = Object.assign({}, mp, { ocUrl: mp.ocUrl || 'pending', ocPub: urls });
+      const mp = myProfile(), pubP = Object.assign({}, mp, { ocUrl: mp.ocUrl || 'pending' });
       let code = ''; try { code = Card.encode(Object.assign({}, mp, { ocCard: ocCardOf(pubP) }), CLIENT() ? 'client' : 'artist'); } catch (e) { code = ''; }
-      const html = OcPage.render(data, ocStyleOf(), ocOpts(undefined, code));
+      const html = OcPage.render(data, ocStyleOf(), Object.assign(ocOpts(undefined, code), { lite: true }));
+      if (html.length > 2000000) throw new Error('圖片太多，網頁超過 2MB，請減少幾張補充圖片再發布');
       const r = await api.ocCall({ action: 'ocPage', html, slot: CLIENT() ? '' : 'artist', title: `${data.nickname || ''} ${OCW().of.slice(1)}` });
       if (!r.ok) throw new Error(r.error || '發布失敗');
       if (!r.page) throw new Error(OC_OLD);
       const url = String(r.base).replace(/\?.*$/, '') + (CLIENT() ? '?oc=1' : '?oc=2');
-      S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocUrl: url, ocPub: urls });
+      S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocUrl: url, ocPub: {} });
       S.ocBusy = ''; await commit(); toast(`✓ 已發布${OCW().page}`, 5000);
     } catch (e) {
       S.ocBusy = ''; render();

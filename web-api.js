@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────

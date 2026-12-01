@@ -70,6 +70,7 @@ c.addEventListener('click',function(){
 })();</script>`;
 }
 const PROTO = 'artistledger://';
+const LITE_JS = `<script>(function(){function f(){var id=location.hash.slice(1),i=id&&document.querySelector('img[data-z="'+id+'"]');if(i&&!i.src){var s=document.querySelector('a.zoom[href="#'+id+'"] img');if(s)i.src=s.src;}}window.addEventListener('hashchange',f);f();})();</script>`;
 
 // 匯出成圖片或 PDF 用：沒有按鈕和程式，代碼整串印出來
 function cardStatic(code, name) {
@@ -101,7 +102,8 @@ function render(data, style, opts) {
   const zoom = (src, alt, cls) => {
     if (!src) return '';
     const id = 'z' + boxes.length;
-    boxes.push(`<a class="lb" id="${id}" href="#_"><img src="${h(src)}" alt="${h(alt)}"></a>`);
+    // 發布版（lite）：放大圖不再重複放一份圖片資料，點開時由小程式從原圖複製過去，網頁大小省一半
+    boxes.push(opts.lite ? `<a class="lb" id="${id}" href="#_"><img alt="${h(alt)}" data-z="${id}"></a>` : `<a class="lb" id="${id}" href="#_"><img src="${h(src)}" alt="${h(alt)}"></a>`);
     return `<a class="zoom ${cls || ''}" href="#${id}"><img src="${h(src)}" alt="${h(alt)}" loading="lazy"></a>`;
   };
   const texts = (s) => (s.texts.length ? `<div class="txs">${s.texts.map((t) => `<p class="tx">${h(t)}</p>`).join('')}</div>` : '');
@@ -133,7 +135,7 @@ function render(data, style, opts) {
   const cc = !code ? '' : opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
   if (opts.static) body = body.replace(/ loading="lazy"/g, '');
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
-<body class="s-${style}">${body}${cc}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+<body class="s-${style}">${body}${cc}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
 }
 
 // 每個樣式的預設配色；使用者選了底色時，文字、卡片、框線顏色依底色深淺自動算
