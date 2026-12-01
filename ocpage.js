@@ -71,7 +71,17 @@ c.addEventListener('click',function(){
 }
 const PROTO = 'artistledger://';
 
-// opts：{ bg: '#RRGGBB' 底色（不填＝樣式預設）, kind: 'artist'|'client', card: 名片代碼, webUrl, font: false 不載入網路字型 }
+// 匯出成圖片或 PDF 用：沒有按鈕和程式，代碼整串印出來
+function cardStatic(code, name) {
+  return `<section class="cc" aria-label="名片代碼"><div class="cc-in"><div class="eyebrow">名片代碼</div>
+<p class="cc-t">在「繪師委託帳本」按「貼上名片代碼」，就能把 ${h(name || '我')} 加進名冊</p><p class="cc-full">${h(code)}</p></div></section>`;
+}
+// 匯出時：頁籤樣式全部攤開、不要動畫、圖片立刻載入
+const STATIC_CSS = `html{background:var(--bg)}@page{margin:0}.thumbs img,.pimg img,.simg img,.card .main img{max-height:1100px!important}.tabs .tabbar{display:none}.tabs .pane{display:grid!important;margin-bottom:24px;break-inside:avoid}.pimg{position:static}
+.hd,.card,.pane,.sec{animation:none!important}.cc-full{margin:0;font:11px/1.5 Consolas,"Courier New",monospace;word-break:break-all;color:var(--muted);text-align:left}
+.card,.sec,.thumbs figure{break-inside:avoid}`;
+
+// opts：{ bg: '#RRGGBB' 底色（不填＝樣式預設）, kind: 'artist'|'client', card: 名片代碼, webUrl, font: false 不載入網路字型, static: true 匯出圖片／PDF 用 }
 // data：{ nickname, avatar, intro, role, tags:[], status, socials:[{platform,url}], sets:[{ name, img, extras:[{kind,text,img}] }] }（img 已經是網址）
 function render(data, style, opts) {
   opts = opts || {};
@@ -118,9 +128,10 @@ function render(data, style, opts) {
     body = `<header class="hd">${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>${intro}${links}</header>
     <main>${sets.map((s, i) => `<section class="sec ${i % 2 ? 'alt' : ''}"><div class="rule"><span class="no">${n2(s.n)}</span><span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid"><div class="simg">${s.img ? zoom(s.img, s.name, 'main') : ''}</div><div class="stxt"><h2>${h(s.name)}</h2>${texts(s)}</div></div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
   }
-  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS);
+  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (opts.static ? STATIC_CSS : '');
   const code = okCode(opts.card);
-  const cc = code ? cardBlock(code, data.nickname, opts.webUrl) : '';
+  const cc = !code ? '' : opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
+  if (opts.static) body = body.replace(/ loading="lazy"/g, '');
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
 <body class="s-${style}">${body}${cc}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
 }

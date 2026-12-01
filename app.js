@@ -2059,7 +2059,7 @@ function ocPanel() {
     <p class="hint" style="margin:0">把 ${sets.length} 組${W.set}做成一頁網頁。選一個樣式，可以先預覽，再匯出成網頁檔或發布到網路。</p>
     <div class="ocstyles">${OcPage.STYLES.map((s) => `<button type="button" class="ocstyle ${st === s.id ? 'on' : ''}" data-act="ocStyle" data-v="${s.id}" aria-pressed="${st === s.id}">${OC_SWATCH[s.id]}<b>${s.name}</b><span>${s.desc}</span></button>`).join('')}</div>
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」會用樣式本身的顏色；文字和卡片顏色會依底色深淺自動調整。</span></div>
-    <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
+    <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
     ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
       <span class="hint">改了${W.set}後按「更新網路上的網頁」。名片代碼也會附上${W.set}，對方匯入時文字和圖片會一起加進名冊。</span></div>`
@@ -2668,6 +2668,18 @@ const A = {
   ocBg: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocBg: OcPage.okHex(el.dataset.v) }); await commit(); },
   ocOpen: async () => { await api.ocOpenHtml(await ocHtml()); },
   ocExport: async () => { const r = await api.ocSaveHtml(await ocHtml(), `${myProfile().nickname || '我'}${OCW().of}`); if (r && r.ok) toast('已匯出網頁（圖片都包在檔案裡，可以直接傳給別人或上傳到自己的網站）', 5000); },
+  ocSaveAs: async (el) => {
+    const kind = el.dataset.kind === 'png' ? 'png' : 'pdf';
+    if (S.ocSaving || !api.ocSaveAs) return;
+    S.ocSaving = kind; render();
+    try {
+      const { data } = await ocBuild(false);
+      const html = OcPage.render(data, ocStyleOf(), Object.assign(ocOpts(), { static: true }));
+      const r = await api.ocSaveAs(html, `${myProfile().nickname || '我'}${OCW().of}`, kind);
+      if (r && r.ok) toast(r.print ? '已開啟列印視窗，印表機選「另存為 PDF」就能存檔' : r.shared ? '已開啟分享' : kind === 'pdf' ? '已存好 PDF' : '已存好 PNG 圖片', 5000);
+      else if (r && r.error) toast(r.error, 5000);
+    } finally { S.ocSaving = ''; render(); }
+  },
   ocCopyUrl: async () => { await api.copyText(myProfile().ocUrl || ''); toast('已複製網址'); },
   ocPublish: async () => {
     if (S.ocBusy) return;

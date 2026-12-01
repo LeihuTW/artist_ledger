@@ -1706,6 +1706,14 @@ const EN = {
 "要先設定同步，才能產生縮網址": "Set up sync first to create short links",
 "這個 Apps Script 網址打開就是排單網頁，可以放在 X 個人簡介。網址太長就按「複製縮網址」，會產生 is.gd 短網址": "This Apps Script URL opens your queue page. Put it in your X bio. If it’s too long, click “Copy short link” to get an is.gd short link",
 "已複製網址": "URL copied",
+"下載 PDF": "Download PDF",
+"下載 PNG": "Download PNG",
+"已存好 PDF": "PDF saved",
+"已存好 PNG 圖片": "PNG image saved",
+"已開啟列印視窗，印表機選「另存為 PDF」就能存檔": "Print dialog opened. Choose “Save as PDF” as the printer to save it",
+"瀏覽器擋住了新分頁，請允許彈出視窗後再試一次": "The browser blocked the new tab. Allow pop-ups and try again",
+"這個瀏覽器不能把網頁存成圖片，請改用「下載 PDF」": "This browser can’t save the page as an image. Use “Download PDF” instead",
+"截圖失敗，請改用 PDF": "Couldn’t capture the page. Use PDF instead",
 "改了作品集後按「更新網路上的網頁」。名片代碼也會附上作品集，對方匯入時文字和圖片會一起加進名冊。": "After editing, click “Update online page”. Your card code also includes the portfolio, so its text and images are added to the other person’s roster when imported.",
 "改了設定後按「更新網路上的網頁」。名片代碼也會附上設定，對方匯入時文字和圖片會一起加進名冊。": "After editing, click “Update online page”. Your card code also includes the sheets, so their text and images are added to the other person’s roster when imported."
 };

@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -368,6 +368,37 @@ window.api = {
   },
   saveScript: async (t) => { download('繪師委託帳本同步腳本.txt', new Blob([t], { type: 'text/plain' })); return { ok: true }; },
   ocSaveHtml: async (html, name) => { download(`${name || '我的設定'}.html`, new Blob([html], { type: 'text/html' })); return { ok: true }; },
+  // PDF：開新分頁叫出列印（選「另存為 PDF」）；PNG：把網頁畫進畫布存成圖片
+  ocSaveAs: async (html, name, kind) => {
+    if (kind === 'pdf') {
+      const w = window.open(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '_blank');
+      if (!w) return { ok: false, error: '瀏覽器擋住了新分頁，請允許彈出視窗後再試一次' };
+      w.addEventListener('load', () => setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* 使用者可自行列印 */ } }, 800));
+      return { ok: true, print: true };
+    }
+    const ifr = document.createElement('iframe');
+    ifr.setAttribute('aria-hidden', 'true');
+    ifr.style.cssText = 'position:fixed;left:-20000px;top:0;width:1200px;height:100px;border:0;visibility:hidden';
+    document.body.appendChild(ifr);
+    try {
+      await new Promise((res) => { ifr.onload = res; ifr.srcdoc = html; });
+      const d = ifr.contentDocument;
+      await Promise.race([d.fonts ? d.fonts.ready : 0, new Promise((r) => setTimeout(r, 3000))]);
+      await Promise.all([...d.images].map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))));
+      const W = 1200, H = Math.min(16000, Math.ceil(d.documentElement.scrollHeight));
+      const xml = new XMLSerializer().serializeToString(d.documentElement);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}">${xml}</foreignObject></svg>`;
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      await img.decode();
+      const sc = Math.min(2, 16000 / H);
+      const cv = document.createElement('canvas'); cv.width = Math.round(W * sc); cv.height = Math.round(H * sc);
+      const cx = cv.getContext('2d'); cx.scale(sc, sc); cx.drawImage(img, 0, 0);
+      return await window.api.saveImage(`${name || '我的設定'}.png`, cv.toDataURL('image/png'));
+    } catch (e) {
+      return { ok: false, error: '這個瀏覽器不能把網頁存成圖片，請改用「下載 PDF」' };
+    } finally { ifr.remove(); }
+  },
   ocOpenHtml: async (html) => { window.open(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '_blank'); return { ok: true }; },
   ocCall: async (body) => {
     if (!body || !['ocImage', 'ocPage', 'driveInfo', 'info'].includes(body.action)) return { ok: false, error: '不支援的動作' };
