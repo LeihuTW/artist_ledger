@@ -5,14 +5,14 @@
 - **繪師帳**：記錄接到的委託、收款、死線，可以做公開排單。
 - **委託者帳**：記錄你委託繪師的進度、付款、交稿日，並為每位繪師建一張資料卡（排單頁、價目表、收款方式）。
 
-目前版本：**1.7.0**｜製作人 肯茲｜問題回報：leihustore@gmail.com
+目前版本：**1.7.1**｜製作人 肯茲｜問題回報：leihustore@gmail.com
 
 ## 下載
 
 | 版本 | 下載 | 說明 |
 |---|---|---|
-| Windows 安裝版 | [ArtistLedger-Setup-1.7.0.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.7.0.exe) | 一般使用者選這個 |
-| Windows 免安裝版 | [ArtistLedger-Portable-1.7.0.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.7.0.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
+| Windows 安裝版 | [ArtistLedger-Setup-1.7.1.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.7.1.exe) | 一般使用者選這個 |
+| Windows 免安裝版 | [ArtistLedger-Portable-1.7.1.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.7.1.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
 | 網頁版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手機瀏覽器打開，加到主畫面 |
 
 檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。
@@ -41,6 +41,9 @@
 - **推薦繪師（委託者）**：從收稿圖庫選最多 5 張圖，附推薦語和繪師名片代碼，放在設定網頁最下面；圖可以標成 NSFW，先霧化、點一下才顯示。
 - **QR code 原始網址**：要印在實體卡片上時，可以選不經過縮網址服務的原始網址。
 - **自訂收款方式／給款方式、額外加收**：收款方式和款項項目可以自己增減；記一筆時能同時加小費、修圖費等，會加到總額。
+- **GIF 動圖**：資料卡頭像、作品集、完稿與收稿圖庫都能放 GIF，動畫會保留；發布的網頁也會動（網頁上限 2MB，太大的 GIF 會變靜態圖）。
+- **名冊裡的繪師作品集**：繪師發布作品集網頁後，對方用長代碼或短代碼匯入，名冊資料頁就會依分類顯示作品圖，也能按「重新抓取」拿最新作品。
+- **資料卡自動更新網頁**：發布過一次後，存好資料卡就會自動更新網路上的網頁；還沒發布時會提醒先完成 Apps Script 網頁應用程式設定。
 - 介面字體使用 jf open 粉圓（OFL 授權）。
 - **共享個案頁**：一單產生一個網址，對方用瀏覽器就能看進度、交稿日、你寫的備註並留言，留言會自動進到聯繫紀錄。
 - **雙方同步**：對方也用繪師委託帳本時，貼上共享網址，這一單的進度、交稿日和對話會雙向同步。
@@ -48,13 +51,13 @@
 ## 電腦版（Windows 10／11）
 
 ### 安裝版
-1. 下載 `ArtistLedger-Setup-1.7.0.exe` 並執行。
+1. 下載 `ArtistLedger-Setup-1.7.1.exe` 並執行。
 2. Windows 若跳出「Windows 已保護您的電腦」，按「其他資訊 › 仍要執行」（程式沒有付費的程式碼簽章，所以會出現這個提示）。
 3. 不需要系統管理員權限。資料存在「文件\ArtistLedger」，解除安裝時不會刪除。
 4. 第一次開啟會有設定精靈，記得到「設定與備份」加一個備份位置。
 
 ### 免安裝版
-1. 下載 `ArtistLedger-Portable-1.7.0.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
+1. 下載 `ArtistLedger-Portable-1.7.1.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
 2. 之後執行資料夾裡的 `ArtistLedger.exe`。資料存在同資料夾的 `data`，整個資料夾可以帶著走。
 3. 請不要刪掉資料夾裡的 `portable.txt`，也不要放在「Program Files」。
 4. 免安裝版沒有開始功能表捷徑，Windows 可能不會跳提醒，到「設定與備份」按「建立桌面與開始功能表捷徑」即可。
