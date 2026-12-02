@@ -254,6 +254,17 @@ const MAG_CSS = `.hd{text-align:left;max-width:1080px;padding:72px 24px 40px;bor
 .strip figure{flex:0 1 auto;max-width:100%}.strip img{height:320px;width:auto;max-width:100%;max-height:none;object-fit:contain;border-radius:4px}
 @media(max-width:760px){.hd{padding:48px 20px 28px}.sec{padding:40px 20px 48px}.sgrid.hastx{grid-template-columns:1fr;gap:24px}.rule{gap:12px}.rule .no{font-size:34px}.strip img{height:auto;width:100%}}`;
 
-const API = { WEB_APP, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
+// 名片代碼匯入用：從發布的網頁裡取出內嵌圖片（設定圖、補充圖；頭像不算），依出現順序、去掉重複
+const OC_URL_RE = /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec\?oc=[12]$/;
+function rawUrl(ocUrl) { return OC_URL_RE.test(String(ocUrl || '')) ? ocUrl + '&raw=1' : ''; }
+function extractImages(html) {
+  const out = [], seen = new Set();
+  const unh = (t) => String(t).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const re = /<img src="(data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)" alt="([^"]*)"/g;
+  let m;
+  while ((m = re.exec(String(html || ''))) && out.length < 60) { if (seen.has(m[1])) continue; seen.add(m[1]); out.push({ src: m[1], name: unh(m[2]).slice(0, 80) }); }
+  return out;
+}
+const API = { WEB_APP, rawUrl, extractImages, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.OcPage = API;
 })();

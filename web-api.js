@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.6.4';
+const VERSION = '1.6.5';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -419,6 +419,21 @@ window.api = {
       if (!res.ok || !/^image\//.test(blob.type) || blob.size > 25e6) return null;
       return await importOne(new File([blob], `${name || '設定圖'}.${blob.type.split('/')[1] || 'jpg'}`, { type: blob.type }), 'refs');
     } catch (e) { return null; }
+  },
+  ocFetchPageImages: async (url) => {
+    const raw = window.OcPage && OcPage.rawUrl(url); if (!raw) return [];
+    try {
+      const res = await fetch(raw); if (!res.ok) return [];
+      const j = await res.json(); if (!j || !j.ok || typeof j.html !== 'string') return [];
+      const out = [];
+      for (const im of OcPage.extractImages(j.html)) {
+        const mm = im.src.match(/^data:(image\/[a-z]+);base64,(.+)$/); if (!mm) continue;
+        const blob = new Blob([Uint8Array.from(atob(mm[2]), (c) => c.charCodeAt(0))], { type: mm[1] });
+        if (!blob.size || blob.size > 25e6) continue;
+        out.push({ ref: await importOne(new File([blob], `${im.name || '設定圖'}.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, { type: blob.type }), 'refs'), name: im.name });
+      }
+      return out;
+    } catch (e) { return []; }
   },
   exportPublicPage: async () => { if (window.PublicPage) download('委託排單.html', new Blob([window.PublicPage.render(cur())], { type: 'text/html' })); return { ok: true }; }
 };

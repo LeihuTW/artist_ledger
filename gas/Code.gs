@@ -31,7 +31,7 @@ function doPost(e) {
       (body.sheets || []).forEach(function (sh) { writeSheet_(ss, sh); });
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 8 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 9 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -41,7 +41,7 @@ function doPost(e) {
 function doGet(e) {
   var key = e && e.parameter && e.parameter.c;
   if (key) return casePage_(String(key));
-  if (e && e.parameter && e.parameter.oc) return ocServe_(String(e.parameter.oc) === '2' ? 'artist' : '');
+  if (e && e.parameter && e.parameter.oc) return ocServe_(String(e.parameter.oc) === '2' ? 'artist' : '', !!e.parameter.raw);
   var ws = ss_().getSheetByName(PAGE_SHEET);
   var html = '<p style="font-family:sans-serif;padding:40px;text-align:center">排單頁還沒有建立，請在繪師委託帳本按一次「立即同步」。</p>';
   var title = '委託排單';
@@ -74,7 +74,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 8, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 9, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -175,7 +175,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 8 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 9 };
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -419,8 +419,13 @@ function shorten_(url) {
   return { ok: false, error: '縮網址服務暫時連不上，請稍後再試' };
 }
 
-function ocServe_(slot) {
+// raw=1：給繪師委託帳本匯入名片代碼時取圖（網頁本來就公開，只是改成 JSON 讓程式讀得到）
+function ocServe_(slot, raw) {
   var ws = ss_().getSheetByName(ocSheetName_(slot));
+  if (raw) {
+    if (!ws || ws.getLastRow() < 2) return out_({ ok: false, error: '網頁還沒有發布' });
+    return out_({ ok: true, html: ws.getRange(2, 1, ws.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }).join('') });
+  }
   var html = '<p style="font-family:sans-serif;padding:40px;text-align:center">設定網頁還沒有發布。</p>', title = '我的設定';
   if (ws && ws.getLastRow() > 1) {
     title = ws.getRange(1, 1).getValue() || title;
@@ -428,4 +433,4 @@ function ocServe_(slot) {
   }
   return HtmlService.createHtmlOutput(html).setTitle(title).addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
-// ===== 繪師委託帳本同步腳本 v8 到這裡結束（貼上後最後一行要是這一行） =====
+// ===== 繪師委託帳本同步腳本 v9 到這裡結束（貼上後最後一行要是這一行） =====

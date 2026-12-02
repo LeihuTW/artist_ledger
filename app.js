@@ -1200,7 +1200,7 @@ function scriptUpdateGuide(reason, retry) {
       <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
         <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
           <ol>
-            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v8 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v9 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
             <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
             <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
             <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
@@ -2133,7 +2133,7 @@ const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。'
 // 發布前先問腳本：用的是哪個網址、第幾版、有沒有雲端硬碟權限；有問題就說清楚是哪一種
 async function ocCheckScript() {
   let r = await api.ocCall({ action: 'info' });
-  if (!r.ok || !r.info || (r.ver || 0) < (CLIENT() ? 7 : 8)) {
+  if (!r.ok || !r.info || (r.ver || 0) < 9) {
     // 常見情況：Google 表格同步已經換成新專案的網址，電腦與手機同步還連著舊網址 → 換成新的再試一次
     const c = await api.cloudGet(), su = S.db.settings.sync.url;
     if (c && c.url && su && c.url !== su && c.token === S.db.settings.sync.token) { S.cloud = await api.cloudSet({ url: su }); r = await api.ocCall({ action: 'info' }); }
@@ -2147,7 +2147,7 @@ async function ocCheckScript() {
     if (/JSON|exec|ENOTFOUND|fetch|ERR_/i.test(m)) { await alertBox('連不上同步腳本', `${where}\n\n${I18N.L('這個網址沒有回應正確的結果，常見原因是舊的 Apps Script 專案已經刪掉或停用。請到 Apps Script「部署 › 管理部署作業」複製新的「網頁應用程式」網址（/exec 結尾），貼到「Google 表格同步」的網址欄。')}\n\n${I18N.L('錯誤訊息')}：${m}`); return false; }
     throw new Error(m || '發布失敗');
   }
-  if (!r.info || (r.ver || 0) < (CLIENT() ? 7 : 8)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址實際執行的是舊版腳本')}（v${r.ver || '?'}）。${I18N.L('就算程式碼已經貼好新版、也存檔了，部署作業還是會停在當初部署的版本。請直接做下面第 5 步：部署 › 管理部署作業 › 點進行中的部署 › 鉛筆 ✏️ › 版本改「新版本」› 部署。')}`, 'oc'); return false; }
+  if (!r.info || (r.ver || 0) < 9) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址實際執行的是舊版腳本')}（v${r.ver || '?'}）。${I18N.L('就算程式碼已經貼好新版、也存檔了，部署作業還是會停在當初部署的版本。請直接做下面第 5 步：部署 › 管理部署作業 › 點進行中的部署 › 鉛筆 ✏️ › 版本改「新版本」› 部署。')}`, 'oc'); return false; }
   return true;
 }
 // 改了 Google 表格同步的網址：電腦與手機同步如果還連著同一個腳本的舊網址，一起換成新的
@@ -2416,7 +2416,13 @@ async function importCard(text) {
       toast('正在加入對方的設定…');
       target.refItems = target.refItems || []; target.refs = target.refs || [];
       const have = new Set(target.refItems.map((x) => x.url || x.text));
+      // 新版的名片代碼不帶圖片：到對方發布的網頁取圖（對方的同步腳本要第 9 版）
+      const link = ocItems.find((x) => x.kind === 'link');
+      const got = link && api.ocFetchPageImages ? await api.ocFetchPageImages(link.url) : [];
+      const haveImg = new Set((target.refs || []).map((f) => f.caption || f.name));
+      for (const g of got) { if (!g.ref) continue; if (haveImg.has(g.name)) { api.trashFile(g.ref.file); continue; } g.ref.caption = g.name; target.refs.push(g.ref); }
       for (const it of ocItems) {
+        if (it.kind === 'image' && got.length) continue;
         if (it.kind === 'image') {
           const ref = await api.ocFetchImage(it.url, it.name);
           if (ref) { ref.caption = it.name; target.refs.push(ref); continue; }
