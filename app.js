@@ -347,13 +347,14 @@ const SLOTS = {
   clientRefs: { kind: 'refs', images: true, list: (id) => client(id).refs },
   recFiles: { kind: 'records', images: true, list: (id) => { const x = recOf(id); return x ? x.r.files : []; } },
   recDraft: { kind: 'records', images: true, list: () => (S.recDraft ? S.recDraft.files : []) },
+  qfDraft: { kind: 'finals', images: true, list: () => (S.recDraft ? S.recDraft.files : []) },
   proof: { kind: 'proof', images: true, list: () => [] }
 };
 
 async function addFiles(slot, owner, refs) {
   if (!refs.length) return;
   // 委託記錄的編輯視窗：先放進草稿，按儲存才寫進資料
-  if (slot === 'recDraft') {
+  if (slot === 'recDraft' || slot === 'qfDraft') {
     if (!S.recDraft) { refs.forEach((f) => api.trashFile(f.file)); return; }
     S.recDraft.files.push(...refs); S.recDraft.added.push(...refs);
     if (S.modal) S.modal.dirty = true;
@@ -729,7 +730,7 @@ function vClient(id) {
         <div class="mt">${thumbs(cl.refs, 'clientRefs', cl.id)}</div>
         ${dropZone('clientRefs', cl.id, '＋ 拖曳角色設定圖、配色表、參考姿勢到這裡')}
         ${refItemsBlock('client', cl.id, cl.refItems)}</section>
-      <section class="panel"><h2>完成作品</h2>
+      <section class="panel"><div class="between"><h2 style="margin:0">完成作品</h2><button class="btn sm pri" data-act="quickFinal" data-id="${cl.id}" title="快速記錄一筆已結帳、已拿到圖的委託">＋ 匯入圖片</button></div>
         <div class="thumbs mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
           <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>
       ${CLIENT() ? '' : `<section class="panel"><h2>委託歷史</h2>
@@ -792,8 +793,9 @@ function recPanel(cl, cs) {
 }
 function recFilesEdit() {
   const fs = (S.recDraft && S.recDraft.files) || [];
+  const qf = S.recDraft && S.recDraft.slot === 'qfDraft';
   return `${fs.length ? `<div class="recimgs">${fs.map((f) => `<div class="recedit">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="">` : `<span class="file-ico">${esc(extOf(f))}</span>`}<button type="button" class="x" data-recrm="${f.id}" aria-label="移除 ${esc(f.name)}">×</button><span class="fname" title="${esc(f.name)}">${esc(f.name)}</span></div>`).join('')}</div>` : ''}
-    ${dropZone('recDraft', 'draft', '＋ 拖曳圖面到這裡，或點這裡選檔（原檔保存，不壓縮）')}`;
+    ${qf ? dropZone('qfDraft', 'draft', '＋ 拖曳完稿圖到這裡，或點這裡選檔（可一次選多張）') : dropZone('recDraft', 'draft', '＋ 拖曳圖面到這裡，或點這裡選檔（原檔保存，不壓縮）')}`;
 }
 function formRecord(cl, r) {
   S.recDraft = { files: r ? r.files.slice() : [], added: [] };
@@ -827,6 +829,44 @@ function formRecord(cl, r) {
       S.modal = null;
       S.recDraft = null;
       await commit(r ? '已更新委託記錄' : '已新增委託記錄');
+    }
+  });
+}
+// 快速記錄已結帳、已拿到圖的委託：一次建立「已結案、已付清」的委託並放進完稿
+function formQuickFinal(cl) {
+  S.recDraft = { files: [], added: [], slot: 'qfDraft' };
+  const set = S.db.settings;
+  openModal(`<h2>匯入完成作品</h2>
+    <p class="hint" style="margin:4px 0 0">${CLIENT() ? '已經付清、也拿到圖的委託，' : '已經收齊款項、也交了圖的委託，'}在這裡一次記好：會建立一筆「已結案、已付清」的委託，圖放進完成作品。</p>
+    <form class="col mt" style="gap:12px">
+      <div class="f"><span>完稿圖</span><div id="recfiles">${recFilesEdit()}</div></div>
+      <label class="f">項目<input type="text" name="title" required maxlength="80" placeholder="例：驚喜包、半身立繪"></label>
+      <div class="grid2"><label class="f">金額<input type="number" name="price" min="0" step="1" placeholder="0"></label>
+        <label class="f">完成日期<input type="date" name="date" value="${M.today()}" required></label></div>
+      <label class="f">類型（選填）<select name="type"><option value="">—</option>${optList(set.commissionTypes || [], '')}</select></label>
+      <label class="f">備註（選填）<textarea name="notes" rows="2" maxlength="1000"></textarea></label>
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
+    </form>`, {
+    onOpen: (root) => root.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-recrm]'); if (!b) return;
+      const f = S.recDraft.files.find((x) => x.id === b.dataset.recrm);
+      S.recDraft.files = S.recDraft.files.filter((x) => x.id !== b.dataset.recrm);
+      if (f) api.trashFile(f.file);
+      S.modal.dirty = true; refreshRecFiles();
+    }),
+    onClose: () => { const d = S.recDraft; S.recDraft = null; if (d && !d.saved) d.files.forEach((f) => api.trashFile(f.file)); },
+    onSubmit: async (fd) => {
+      const d = S.recDraft;
+      if (!d.files.length) { toast('請先放至少一張完稿圖', 4000); return false; }
+      const date = fd.get('date') || M.today(), price = Math.max(0, Number(fd.get('price')) || 0);
+      const stages = set.stages, last = [...stages].reverse().find((x) => x.done) || stages[stages.length - 1];
+      const c = { id: uid(), code: await api.nextCode(), clientId: cl.id, title: String(fd.get('title') || '').trim(), type: String(fd.get('type') || ''),
+        stageId: last.id, startDate: date, deadline: '', price, milestones: [], revisions: [], refs: [], refItems: [], sourceFiles: [],
+        finals: d.files.slice(), notes: String(fd.get('notes') || '').trim(), closed: true, closedAt: date, deliveredAt: date, createdAt: M.today(),
+        payments: price > 0 ? [{ id: uid(), label: '全額', amount: price, method: '', date, status: 'paid', proof: null, source: '', account: '', payer: '', note: '' }] : [] };
+      S.db.commissions.push(c); touch(c);
+      d.saved = true; S.modal = null; S.recDraft = null;
+      await commit(`已記錄 ${d.files.length} 張完成作品`);
     }
   });
 }
@@ -2168,7 +2208,7 @@ function ocPanel() {
     <p class="hint" style="margin:0">把 ${sets.length} 組${W.set}做成一頁網頁。選一個樣式，可以先預覽，再匯出成網頁檔或發布到網路。</p>
     <div class="ocstyles">${OcPage.STYLES.map((s) => `<button type="button" class="ocstyle ${st === s.id ? 'on' : ''}" data-act="ocStyle" data-v="${s.id}" aria-pressed="${st === s.id}">${OC_SWATCH[s.id]}<b>${s.name}</b><span>${s.desc}</span></button>`).join('')}</div>
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」會用樣式本身的顏色；文字和卡片顏色會依底色深淺自動調整。</span></div>
-    <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
+    <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocQr">QR code</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
     ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
       <span class="hint">改了${W.set}後按「更新網路上的網頁」。名片代碼會附上${W.set}的文字和網頁網址，圖片請對方到網頁上看。</span></div>`
@@ -2534,6 +2574,61 @@ function linkQr(code) {
   const q = qrcode(0, 'M'); q.addData(linkUrl(code)); q.make();
   return q.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
 }
+// 作品集／設定網頁的 QR code：畫成 PNG（白底、四周留白、下面寫標題）
+function qrCanvas(text, caption) {
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), cell = Math.max(8, Math.floor(640 / n)), pad = cell * 4, size = n * cell + pad * 2;
+  const capH = caption ? 96 : 0;
+  const cv = document.createElement('canvas'); cv.width = size; cv.height = size + capH;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) g.fillRect(pad + c * cell, pad + r * cell, cell, cell);
+  if (caption) {
+    const ff = getComputedStyle(document.body).fontFamily || 'sans-serif';
+    let fs = 40; g.font = `${fs}px ${ff}`;
+    while (fs > 18 && g.measureText(caption).width > size - pad * 2) { fs -= 2; g.font = `${fs}px ${ff}`; }
+    g.fillStyle = '#222'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(caption, size / 2, size + capH / 2 - pad / 2);
+  }
+  return cv;
+}
+async function ocQrModal() {
+  const p = myProfile(), W = OCW();
+  if (!p.ocUrl) { await alertBox(`先把${W.page}發布到網路`, `QR code 是用網頁的公開網址做的。請先按「發布到網路」，發布好之後再按「QR code」。`); return; }
+  if (typeof qrcode !== 'function') { toast('這個版本無法產生 QR code', 5000); return; }
+  // 有縮網址就用縮網址（QR code 比較簡單、好掃）；沒有就試著產生一個，失敗就用原本的網址
+  let url = shortOf(p.ocUrl);
+  if (!url && api.shorten) {
+    toast('產生 QR code 中…', 2000);
+    try {
+      const r = await api.shorten(p.ocUrl);
+      if (r && r.ok && r.short) {
+        url = r.short;
+        const map = Object.assign({}, S.db.settings.shortUrls || {}); map[p.ocUrl] = r.short;
+        const keys = Object.keys(map); keys.slice(0, Math.max(0, keys.length - 10)).forEach((k) => delete map[k]);
+        S.db.settings.shortUrls = map; await commit();
+      }
+    } catch (e) { /* 用原本的網址 */ }
+  }
+  url = url || p.ocUrl;
+  const caption = `${p.nickname || '我'}${W.of}`;
+  const cv = qrCanvas(url, caption);
+  const png = cv.toDataURL('image/png');
+  openModal(`<h2>${W.page}的 QR code</h2>
+    <div class="qrout"><img src="${png}" alt="QR code"></div>
+    <p class="hint" style="text-align:center;margin:6px 0 0">掃描後會打開：<span class="mono">${esc(url)}</span></p>
+    <p class="hint" style="margin:6px 0 0">可以放進簡介、名片或攤位海報。改了${W.set}只要按「更新網路上的網頁」，QR code 不用重做。</p>
+    <div class="foot"><button class="btn" data-act="close">關閉</button><button class="btn" data-qrcopy>複製網址</button><button class="btn pri" data-qrsave>下載 QR code 圖片</button></div>`, {
+    onOpen: (root) => {
+      root.querySelector('[data-qrcopy]').addEventListener('click', async () => { await api.copyText(url); toast('已複製網址'); });
+      root.querySelector('[data-qrsave]').addEventListener('click', async () => {
+        const r = await api.saveImage(`${caption}-QRcode.png`, png);
+        if (r && r.ok) toast(r.shared ? '已開啟分享' : '已存好 QR code 圖片');
+      });
+    }
+  });
+}
 // 掃到的文字（網址或代碼）裡找出 AL1- 連線代碼
 const findLinkCode = (t) => { const m = String(t || '').match(/AL1-[A-Za-z0-9_-]+/); return m && Cloud.readCode(m[0]) ? m[0] : ''; };
 function confirmLink(code) {
@@ -2789,6 +2884,7 @@ const A = {
       else if (r && r.error) toast(r.error, 5000);
     } finally { S.ocSaving = ''; render(); }
   },
+  ocQr: () => ocQrModal(),
   ocCopyUrl: async () => { await api.copyText(myProfile().ocUrl || ''); toast('已複製網址'); },
   ocPublish: async () => {
     if (S.ocBusy) return;
@@ -2932,6 +3028,7 @@ const A = {
   },
 
   pick: (el) => pickInto(el.dataset.slot, el.dataset.owner),
+  quickFinal: (el) => { const cl = client(el.dataset.id); if (cl) formQuickFinal(cl); },
   recNew: (el) => { const cl = client(el.dataset.id); if (cl) formRecord(cl, null); },
   recEdit: (el) => { const x = recOf(el.dataset.id); if (x) formRecord(x.cl, x.r); },
   recDel: async (el) => {

@@ -128,7 +128,7 @@ function render(data, style, opts) {
     </main>`;
   } else {
     body = `<header class="hd">${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>${intro}${links}</header>
-    <main>${sets.map((s, i) => `<section class="sec ${i % 2 ? 'alt' : ''}"><div class="rule"><span class="no">${n2(s.n)}</span><span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid"><div class="simg">${s.img ? zoom(s.img, s.name, 'main') : ''}</div><div class="stxt"><h2>${h(s.name)}</h2>${texts(s)}</div></div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
+    <main>${sets.map((s, i) => `<section class="sec"><div class="rule"><span class="no">${n2(s.n)}</span>${s.name ? `<h2>${h(s.name)}</h2>` : ''}<span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid ${s.texts.length ? 'hastx' : 'notx'}">${s.texts.length ? `<aside class="stxt">${texts(s)}</aside>` : ''}${s.img ? `<div class="simg">${zoom(s.img, s.name, 'main')}</div>` : ''}</div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
   }
   const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (opts.static ? STATIC_CSS : '');
   const code = okCode(opts.card);
@@ -241,17 +241,18 @@ const MAG_CSS = `.hd{text-align:left;max-width:1080px;padding:72px 24px 40px;bor
 .hd .intro{margin:20px 0 0;max-width:56ch;font-size:18px}
 .meta{justify-content:flex-start}.links{justify-content:flex-start;gap:18px}.links a{padding:0;border:0;background:none;border-radius:0;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
 .sec{max-width:1080px;margin:0 auto;padding:56px 24px 64px;border-bottom:1px solid var(--line)}
-.rule{display:flex;align-items:baseline;gap:16px;padding-bottom:12px;margin-bottom:32px;border-bottom:2px solid var(--fg)}
-.rule .no{font-family:Georgia,"Times New Roman",serif;font-size:44px;line-height:1;letter-spacing:0;text-transform:none;font-weight:700}
-.rule .nm{font-size:12px;font-weight:700;letter-spacing:.16em;color:var(--muted)}
-.sgrid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:48px;align-items:start}
-.sec.alt .sgrid{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}.sec.alt .simg{order:2}
-.simg img{width:100%;height:auto;max-height:88vh;object-fit:contain}
-.stxt h2{font-size:clamp(28px,4vw,40px);line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;font-weight:900}
-.stxt .tx{font-size:17px;line-height:1.75}
+.rule{display:flex;align-items:baseline;gap:18px;padding-bottom:14px;margin-bottom:32px;border-bottom:2px solid var(--fg)}
+.rule .no{font-family:Georgia,"Times New Roman",serif;font-size:44px;line-height:1;letter-spacing:0;text-transform:none;font-weight:700;flex:none}
+.rule h2{flex:1;min-width:0;margin:0;font-size:clamp(26px,3.6vw,38px);line-height:1.2;letter-spacing:-.02em;font-weight:900;overflow-wrap:anywhere}
+.rule .nm{margin-left:auto;flex:none;font-size:12px;font-weight:700;letter-spacing:.16em;color:var(--muted)}
+.sgrid.hastx{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr);gap:44px;align-items:start}
+.sgrid.notx .simg{display:flex;justify-content:center}
+.stxt .txs{margin:0;padding-left:16px;border-left:3px solid var(--ac)}
+.stxt .tx{font-size:16px;line-height:1.8}
+.simg img{width:auto;max-width:100%;height:auto;max-height:88vh;object-fit:contain;display:block;margin:0 auto}
 .strip{margin-top:40px}.strip .thumbs{flex-direction:row;flex-wrap:wrap;gap:20px;margin:0}
 .strip figure{flex:0 1 auto;max-width:100%}.strip img{height:320px;width:auto;max-width:100%;max-height:none;object-fit:contain;border-radius:4px}
-@media(max-width:760px){.hd{padding:48px 20px 28px}.sec{padding:40px 20px 48px}.sgrid,.sec.alt .sgrid{grid-template-columns:1fr;gap:24px}.sec.alt .simg{order:0}.strip img{height:auto;width:100%}}`;
+@media(max-width:760px){.hd{padding:48px 20px 28px}.sec{padding:40px 20px 48px}.sgrid.hastx{grid-template-columns:1fr;gap:24px}.rule{gap:12px}.rule .no{font-size:34px}.strip img{height:auto;width:100%}}`;
 
 const API = { WEB_APP, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.OcPage = API;

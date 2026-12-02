@@ -412,3 +412,5 @@ body.privacy .avcrop{filter:blur(14px)}
 .recedit .fname{display:block;font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rec .reclink{border:0;background:none;color:var(--link);cursor:pointer;font:inherit;font-weight:600;font-size:14.5px;text-align:left;padding:0}
 .rec .reclink:hover{text-decoration:underline}
+
+.qrout{display:flex;justify-content:center}.qrout img{width:min(300px,100%);height:auto;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
