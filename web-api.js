@@ -462,7 +462,7 @@ window.api = {
         const mm = im.src.match(/^data:(image\/[a-z]+);base64,(.+)$/); if (!mm) continue;
         const blob = new Blob([Uint8Array.from(atob(mm[2]), (c) => c.charCodeAt(0))], { type: mm[1] });
         if (!blob.size || blob.size > 25e6) continue;
-        out.push({ ref: await importOne(new File([blob], `${im.name || '設定圖'}.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, { type: blob.type }), 'refs'), name: im.name, set: im.set || 0 });
+        out.push({ ref: await importOne(new File([blob], `${im.name || '設定圖'}.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, { type: blob.type }), 'refs'), name: im.name, set: im.set || 0, nsfw: !!im.nsfw });
       }
       return out;
     } catch (e) { return []; }

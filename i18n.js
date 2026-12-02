@@ -1876,7 +1876,18 @@ const EN = {
 "發布過一次後，每次存好資料卡都會自動更新網路上的網頁；把名片代碼傳給對方，對方匯入時就會一起拿到圖。": "After the first publish, saving your card updates the online page automatically. Send your card code and the images come along when it’s imported.",
 "不要再提醒": "Don’t remind me again",
 "對方要連得上網路才能加入；內容是你發布的": "They need to be online to add you. It uses the card and images on your published ",
-"裡的資料卡和圖片，存好資料卡會自動更新網頁。": "; saving your card updates the page automatically."
+"裡的資料卡和圖片，存好資料卡會自動更新網頁。": "; saving your card updates the page automatically.",
+"網頁已經發布，但有": "The page is published, but",
+"張 GIF 太大，網頁上先變成靜態圖。": "GIF(s) were too large and show as still images for now.",
+"目前的同步腳本只能放 2MB 的網頁；更新到第 11 版後可以放到 9MB，GIF 就會保留動畫。照下面步驟更新，再按「再試一次」。": "Your current sync script only allows 2MB pages. Version 11 allows 9MB, so GIFs stay animated. Update with the steps below, then click “Try again”.",
+"張 GIF 超過 3MB，網頁上會是靜態圖": "GIF(s) over 3MB show as still images on the page",
+"圖片太多，網頁超過 9MB，請減少幾張圖片再發布": "Too many images: the page is over 9MB. Remove a few images and publish again",
+"標記 NSFW": "Mark NSFW",
+"已標記 NSFW": "Marked NSFW",
+"已取消 NSFW": "NSFW mark removed",
+"已標記 NSFW：網頁上會先確認年齡": "Marked NSFW: web pages will ask visitors to confirm their age",
+"頭像是 NSFW（成人向）": "Avatar is NSFW (adult)",
+"標記成 NSFW（成人向），網頁上會先確認年齡": "Mark as NSFW (adult); web pages will ask visitors to confirm their age"
 };
 const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WK_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

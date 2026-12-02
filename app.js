@@ -105,6 +105,8 @@ const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 const RISKY = /\.(exe|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|ws|msi|msp|mst|scr|pif|lnk|url|hta|cpl|jar|reg|inf|scf|dll|sys|appx|appxbundle|msix|msixbundle|application|gadget|iso|img|vhd|vhdx|chm)$/i;
 const isImg = (f) => f && IMG_EXT.test(f.file || '');
 // GIF 動圖：縮圖左上角標「GIF」（檔案原封保存，動畫不會被壓掉）
+// NSFW：縮圖霧化並標示（點開檢視時顯示原圖）
+const timg = (f) => `<img src="${imgUrl(f.file)}" alt="" loading="lazy"${f.nsfw ? ' class="nsfwi"' : ''}>${gifB(f)}${f.nsfw ? '<span class="nsfwb">NSFW</span>' : ''}`;
 const gifB = (f) => (f && /\.gif$/i.test(f.file || '') ? '<span class="gifb" aria-hidden="true">GIF</span>' : '');
 const extOf = (f) => ((f && f.name) || '').split('.').pop().slice(0, 6).toUpperCase() || 'FILE';
 const md = (d) => { const p = M.parseDate(d); return p ? `${p.getMonth() + 1}/${p.getDate()}` : ''; };
@@ -335,9 +337,9 @@ function thumbs(list, slot, owner) {
   return `<div class="thumbs">${list.map((f) => `
     <figure class="thumb">
       <button class="img" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">
-        ${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">${gifB(f)}` : `<span class="file-ico">${esc(extOf(f))}</span>`}
+        ${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}
       </button>
-      <figcaption><textarea class="cap" rows="2" data-chg="caption" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" placeholder="加註解…" aria-label="${esc(f.name)} 的註解">${esc(f.caption)}</textarea><span class="fname" title="${esc(f.name)}">${esc(f.name)}</span></figcaption>
+      <figcaption><textarea class="cap" rows="2" data-chg="caption" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" placeholder="加註解…" aria-label="${esc(f.name)} 的註解">${esc(f.caption)}</textarea><span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>${isImg(f) ? `<button type="button" class="nsfwt${f.nsfw ? ' on' : ''}" data-act="nsfwToggle" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-pressed="${!!f.nsfw}" title="標記成 NSFW（成人向），網頁上會先確認年齡">NSFW</button>` : ''}</figcaption>
       <button class="x" data-act="rmFile" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="移除">×</button>
     </figure>`).join('')}</div>`;
 }
@@ -555,7 +557,7 @@ function vCommission(id) {
         ${dropZone('rev', c.id, '＋ 上傳新版本：把圖拖到這裡，或點一下選檔（每張圖會建立一個版本）')}
         <div class="mt">${revs.map((r) => `
           <div class="rev">
-            <button class="img" data-act="viewRev" data-owner="${c.id}" data-rid="${r.id}" aria-label="檢視 ${esc(r.ver)}">${r.image && isImg(r.image) ? `<img src="${imgUrl(r.image.file)}" alt="" loading="lazy">` : ''}</button>
+            <button class="img" data-act="viewRev" data-owner="${c.id}" data-rid="${r.id}" aria-label="檢視 ${esc(r.ver)}">${r.image && isImg(r.image) ? timg(r.image) : ''}</button>
             <div class="grow col" style="gap:6px;min-width:0">
               <div class="row" style="gap:8px;flex-wrap:nowrap">
                 <span class="ver">${esc(r.ver)}</span>
@@ -744,7 +746,7 @@ function vClient(id) {
         ${dropZone('clientRefs', cl.id, '＋ 拖曳角色設定圖、配色表、參考姿勢到這裡')}
         ${refItemsBlock('client', cl.id, cl.refItems)}</section>
       ${fr && !finals.length ? '' : `<section class="panel"><div class="between"><h2 style="margin:0">完成作品</h2><button class="btn sm pri" data-act="quickFinal" data-id="${cl.id}" title="快速記錄一筆已結帳、已拿到圖的委託">＋ 匯入圖片</button></div>
-        <div class="thumbs fit mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">${gifB(f)}` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
+        <div class="thumbs fit mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
           <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>`}
       ${CLIENT() || fr ? '' : `<section class="panel"><h2>委託歷史</h2>
         <div class="scroll-x mt"><table class="t" style="min-width:560px"><thead><tr><th>編號</th><th>項目</th><th>金額</th><th>狀態</th><th>死線／交付</th></tr></thead><tbody>
@@ -769,7 +771,7 @@ function fileWhere(f) {
   return String((S.info && S.info.dataDir) || '').replace(/[\\/]+$/, '') + sep + String(f.file).split('/').join(sep);
 }
 function recThumb(f, slot, owner) {
-  return `<button class="recimg" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">${gifB(f)}` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>`;
+  return `<button class="recimg" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>`;
 }
 function recPanel(cl, cs) {
   const items = [
@@ -975,7 +977,7 @@ function vGallery() {
     <div class="seg" role="group" aria-label="一排幾張">${['3', '6', '8'].map((n) => `<button type="button" data-act="gcols" data-v="${n}" aria-pressed="${n === gc}" class="${n === gc ? 'on' : ''}">${n} 欄</button>`).join('')}</div></div></div>
   <div class="thumbs gal fit gcols-${gc} mt">${items.map((x) => `
     <figure class="thumb"><button class="img" data-act="${x.slot === 'rev' ? 'viewRev' : 'view'}" data-slot="${x.slot}" data-owner="${x.c.id}" data-fid="${x.f.id}" data-rid="${x.rid || ''}" aria-label="檢視">
-      ${isImg(x.f) ? `<img src="${imgUrl(x.f.file)}" alt="" loading="lazy">${gifB(x.f)}` : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
+      ${isImg(x.f) ? timg(x.f) : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
       <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`).join('') || '<div class="panel empty">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>'}</div>`;
 }
 
@@ -1213,7 +1215,7 @@ function scriptUpdateGuide(reason, retry) {
       <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
         <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
           <ol>
-            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v10 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v11 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
             <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
             <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
             <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
@@ -1889,7 +1891,7 @@ function viewer(items, index) {
     openModal(`<div class="between"><b>${esc(it.title || it.f.name)}</b><div class="row">
       <span class="sub" style="color:#aaa">${i + 1} / ${items.length}</span>
       <button class="btn sm" data-v="prev" ${i === 0 ? 'disabled' : ''}>←</button><button class="btn sm" data-v="next" ${i === items.length - 1 ? 'disabled' : ''}>→</button>
-      <button class="btn sm" data-v="open">用預設程式開啟</button><button class="btn sm" data-v="show">在資料夾中顯示</button><button class="btn sm" data-act="close">關閉</button></div></div>
+      ${isImg(it.f) ? `<button class="btn sm${it.f.nsfw ? ' danger' : ''}" data-v="nsfw" aria-pressed="${!!it.f.nsfw}">${it.f.nsfw ? 'NSFW ✓' : '標記 NSFW'}</button>` : ''}<button class="btn sm" data-v="open">用預設程式開啟</button><button class="btn sm" data-v="show">在資料夾中顯示</button><button class="btn sm" data-act="close">關閉</button></div></div>
       <div class="mt">${isImg(it.f) ? `<img src="${imgUrl(it.f.file)}" alt="${esc(it.f.name)}">` : `<div class="empty">這個檔案無法預覽：${esc(it.f.name)}</div>`}</div>
       ${it.note ? `<p style="color:#ddd;white-space:pre-wrap">${esc(it.note)}</p>` : ''}`, {
       cls: 'viewer wide',
@@ -1897,6 +1899,7 @@ function viewer(items, index) {
         const b = e.target.closest('[data-v]'); if (!b) return;
         if (b.dataset.v === 'prev' && i > 0) { i--; draw(); }
         if (b.dataset.v === 'next' && i < items.length - 1) { i++; draw(); }
+        if (b.dataset.v === 'nsfw') { it.f.nsfw = !it.f.nsfw; if (!it.f.nsfw) delete it.f.nsfw; commit(it.f.nsfw ? '已標記 NSFW' : '已取消 NSFW'); draw(); }
         if (b.dataset.v === 'open') api.openFile(it.f.file);
         if (b.dataset.v === 'show') api.showFile(it.f.file);
       })
@@ -2042,7 +2045,7 @@ function formRecs() {
         const i = S.recsDraft.findIndex((r) => r.fid === b.dataset.rpF);
         if (i >= 0) S.recsDraft.splice(i, 1);
         else if (S.recsDraft.length >= REC_MAX) { toast(`最多推薦 ${REC_MAX} 張`); return; }
-        else S.recsDraft.push({ cid: b.dataset.rpC, fid: b.dataset.rpF, note: '' });
+        else { const fc = comm(b.dataset.rpC), ff = fc && fc.finals.find((x) => x.id === b.dataset.rpF); S.recsDraft.push({ cid: b.dataset.rpC, fid: b.dataset.rpF, note: '', nsfw: !!(ff && ff.nsfw) }); }
         root.querySelector('[data-rp-grid]').innerHTML = tr(grid());
         root.querySelector('[data-rp-notes]').innerHTML = tr(notes());
         S.modal.dirty = true;
@@ -2229,14 +2232,15 @@ const OCW = () => (CLIENT() ? {
 });
 function ocEditor() {
   const d = S.ocDraft || [], W = OCW();
-  const img = (ref, act) => `<div class="ocimg"><img src="${esc(imgUrl(ref.file))}" alt=""><div class="row"><button type="button" class="btn sm" data-oc-act="${act}">更換</button><button type="button" class="btn sm ghost danger" data-oc-act="${act}Rm">移除</button></div></div>`;
+  const nsfwBox = (ref, k) => `<label class="chk nsfwc"><input type="checkbox" data-oc-nsfw="${k}" ${ref.nsfw ? 'checked' : ''}> NSFW</label>`;
+  const img = (ref, act) => `<div class="ocimg"><img src="${esc(imgUrl(ref.file))}" alt=""><div class="row"><button type="button" class="btn sm" data-oc-act="${act}">更換</button><button type="button" class="btn sm ghost danger" data-oc-act="${act}Rm">移除</button>${nsfwBox(ref, 'main')}</div></div>`;
   return d.map((s, i) => `<div class="ocset" data-i="${i}">
     <div class="between"><b>${W.set} ${i + 1}</b>${d.length > 1 ? '<button type="button" class="btn sm ghost danger" data-oc-act="rmSet">移除這組</button>' : ''}</div>
     <label class="f">${W.name}<input type="text" data-oc-f="name" value="${esc(s.name)}" maxlength="40" placeholder="${W.namePh}"></label>
     <div class="f"><span>${W.img}</span>${s.image ? img(s.image, 'pickMain') : `<button type="button" class="btn sm" data-oc-act="pickMain" style="width:max-content">${W.pickImg}</button>`}</div>
     <div class="f"><span>${W.extra}</span>
       <div class="ocx">${s.extras.map((x, j) => `<div class="ocxrow" data-j="${j}">${x.kind === 'image'
-        ? `<img src="${esc(imgUrl(x.image.file))}" alt=""><input type="text" data-oc-x="text" value="${esc(x.text)}" maxlength="200" placeholder="${W.extraImgPh}">`
+        ? `<img src="${esc(imgUrl(x.image.file))}" alt=""><input type="text" data-oc-x="text" value="${esc(x.text)}" maxlength="200" placeholder="${W.extraImgPh}">${nsfwBox(x.image, 'x')}`
         : `<textarea data-oc-x="text" maxlength="1500" rows="2" placeholder="${W.extraTxtPh}">${esc(x.text)}</textarea>`}
         <button type="button" class="btn sm ghost" data-oc-act="rmX" aria-label="移除這則補充">×</button></div>`).join('')}</div>
       ${s.extras.length < OcPage.MAX_EXTRAS ? '<div class="row"><button type="button" class="btn sm" data-oc-act="addText">＋ 文字</button><button type="button" class="btn sm" data-oc-act="addImage">＋ 圖片</button></div>' : ''}</div>
@@ -2247,7 +2251,8 @@ function ocSync(root) {
   root.querySelectorAll('.ocset').forEach((el) => {
     const s = S.ocDraft[+el.dataset.i]; if (!s) return;
     s.name = el.querySelector('[data-oc-f=name]').value;
-    el.querySelectorAll('.ocxrow').forEach((r) => { const x = s.extras[+r.dataset.j]; const inp = r.querySelector('[data-oc-x=text]'); if (x && inp) x.text = inp.value; });
+    const mn = el.querySelector('.ocimg [data-oc-nsfw=main]'); if (s.image && mn) { if (mn.checked) s.image.nsfw = true; else delete s.image.nsfw; }
+    el.querySelectorAll('.ocxrow').forEach((r) => { const x = s.extras[+r.dataset.j]; const inp = r.querySelector('[data-oc-x=text]'); if (x && inp) x.text = inp.value; const nb = r.querySelector('[data-oc-nsfw=x]'); if (x && x.image && nb) { if (nb.checked) x.image.nsfw = true; else delete x.image.nsfw; } });
   });
 }
 async function ocEditorClick(root, e) {
@@ -2279,33 +2284,36 @@ async function ocBuild(pub, onStep) {
   const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); recList.forEach((r) => all.push(r.f.file)); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
   // 發布的網頁連同圖片要在 2MB 內（同步腳本的上限），依張數分配每張大小；頭像另外很小
   // GIF：放得下就原檔放進網頁（保留動畫），太大的才變成靜態 JPEG
+  // 同步腳本第 11 版起網頁上限 9MB（舊版 2MB），GIF 才放得進去
+  const big = pub && (S.ocVer || 0) >= 11;
+  const LIM = big ? { page: 8400000, one: 4500000, gifs: 7000000, av: 1500000 } : { page: 1700000, one: 700000, gifs: 950000, av: 450000 };
   const raw = {}, rels = [...new Set(all.filter((x) => x !== 'avatar'))];
   let n = 0;
   for (const rel of rels) { if (onStep) onStep(++n, all.length); raw[rel] = await api.imageData(rel, 1600); }
   const isGif = (d) => /^data:image\/gif;/.test(d || '');
-  let avatar = '', avatarCrop = null, avGifKept = 0;
+  let avatar = '', avatarCrop = null, avGifKept = 0, stilled = 0;
   const avKey0 = p.avatar && p.avatar.file ? (() => { const c = avCropOf(p.avatar); return `avatar:${p.avatar.file}:${c.z.toFixed(2)}:${c.x.toFixed(3)}:${c.y.toFixed(3)}`; })() : '';
   if (avKey0) {
     if (onStep) onStep(++n, all.length);
     const c = avCropOf(p.avatar);
     const img = await avImage(p.avatar.file, 1200);
     const gifData = /\.gif$/i.test(p.avatar.file) && img ? await api.imageData(p.avatar.file, 1200) : '';
-    if (isGif(gifData) && (!pub || gifData.length <= 450000)) {
+    if (isGif(gifData) && (!pub || gifData.length <= LIM.av)) {
       const { sx, sy, side } = avRect(img, c), w = img.naturalWidth || img.width;
       avatar = gifData; avatarCrop = { w: (w / side) * 100, l: (sx / side) * 100, t: (sy / side) * 100 };
       if (pub) avGifKept = gifData.length;
-    } else avatar = img ? avCropped(img, c, pub ? 240 : 400) : '';
+    } else { avatar = img ? avCropped(img, c, pub ? 240 : 400) : ''; if (isGif(gifData)) stilled++; }
     urls[avKey0] = avatar;
   }
   const kept = new Set();
   let keptSum = avGifKept;
   if (pub) {
     for (const rel of rels.filter((r) => isGif(raw[r])).sort((a, b) => raw[a].length - raw[b].length)) {
-      if (raw[rel].length > 700000 || keptSum + raw[rel].length > 950000) continue;
+      if (raw[rel].length > LIM.one || keptSum + raw[rel].length > LIM.gifs) { stilled++; continue; }
       kept.add(rel); keptSum += raw[rel].length;
     }
   }
-  const budget = Math.max(20000, Math.floor((1700000 - keptSum) / Math.max(1, rels.length - kept.size + (avatar && !avGifKept ? 1 : 0))));
+  const budget = Math.max(20000, Math.floor((LIM.page - keptSum) / Math.max(1, rels.length - kept.size + (avatar && !avGifKept ? 1 : 0))));
   const src = async (rel) => {
     if (urls[rel]) return urls[rel];
     const data = raw[rel];
@@ -2315,11 +2323,11 @@ async function ocBuild(pub, onStep) {
   };
   const out = [];
   for (const s of sets) {
-    out.push({ name: s.name, img: s.image ? await src(s.image.file) : '', extras: await Promise.all(s.extras.map(async (x) => (x.kind === 'image' ? { kind: 'image', text: x.text, img: await src(x.image.file) } : { kind: 'text', text: x.text }))) });
+    out.push({ name: s.name, img: s.image ? await src(s.image.file) : '', nsfw: !!(s.image && s.image.nsfw), extras: await Promise.all(s.extras.map(async (x) => (x.kind === 'image' ? { kind: 'image', text: x.text, img: await src(x.image.file), nsfw: !!x.image.nsfw } : { kind: 'text', text: x.text }))) });
   }
   const recs = [];
-  for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw });
-  return { data: { recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
+  for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw || !!r.f.nsfw });
+  return { data: { recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big };
 }
 const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
 // 資料卡或網頁樣式改了：已經發布過的網頁自動更新（沒網路或腳本有問題時只跳提示）
@@ -2332,6 +2340,7 @@ async function ocCheckScript() {
     const c = await api.cloudGet(), su = S.db.settings.sync.url;
     if (c && c.url && su && c.url !== su && c.token === S.db.settings.sync.token) { S.cloud = await api.cloudSet({ url: su }); r = await api.ocCall({ action: 'info' }); }
   }
+  S.ocVer = (r && r.ver) || 0;
   const url = (r && r.base) || (S.cloud && S.cloud.effective && S.cloud.effective.url) || S.db.settings.sync.url || '';
   const where = `${I18N.L('目前連到的網址')}：${url}`;
   if (!r.ok) {
@@ -2478,6 +2487,7 @@ function avPick(nick) {
       <label class="avz">縮放<input type="range" min="1" max="4" step="0.01" value="${c.z}" data-av-z aria-label="頭像縮放"><output data-av-zv>${Math.round(c.z * 100)}%</output></label>
       <label class="avz">左右<input type="range" min="0" max="1" step="0.005" value="${c.x}" data-av-x aria-label="頭像左右位置"></label>
       <label class="avz">上下<input type="range" min="0" max="1" step="0.005" value="${c.y}" data-av-y aria-label="頭像上下位置"></label>
+      <label class="chk nsfwc"><input type="checkbox" data-av-nsfw ${a.nsfw ? 'checked' : ''}> 頭像是 NSFW（成人向）</label>
       <div class="row"><button type="button" class="btn sm" data-av-act="pick">更換頭像</button><button type="button" class="btn sm ghost" data-av-act="reset">置中還原</button><button type="button" class="btn sm ghost danger" data-av-act="rm">移除</button></div>
       <span class="hint">在圓圈上拖曳可以移動位置，滑鼠滾輪可以縮放。</span></div>`;
 }
@@ -2553,6 +2563,7 @@ function formMyCard() {
   </form>`, {
     wide: true,
     onOpen: (root) => { avBind(root); root.addEventListener('click', async (e) => {
+      if (e.target.matches('[data-av-nsfw]')) { if (S.avatarDraft) { if (e.target.checked) S.avatarDraft.nsfw = true; else delete S.avatarDraft.nsfw; } return; }
       if (await ocEditorClick(root, e)) return;
       const av = e.target.closest('[data-av-act]');
       if (av) {
@@ -2723,7 +2734,7 @@ async function fillWorks(target, p) {
     const works = got.map((g) => {
       const byIdx = g.set && sets[g.set - 1] ? sets[g.set - 1].name : '';
       if (byIdx) curSet = byIdx; else { const hit = sets.find((s) => s.name === g.name); if (hit) curSet = hit.name; }
-      return Object.assign(g.ref, { caption: g.name && g.name !== curSet ? g.name : '', set: curSet });
+      return Object.assign(g.ref, { caption: g.name && g.name !== curSet ? g.name : '', set: curSet }, g.nsfw ? { nsfw: true } : {});
     });
     (target.works || []).forEach((f) => api.trashFile(f.file));
     target.works = works;
@@ -3199,19 +3210,21 @@ const A = {
     try {
       if (!(await ocCheckScript())) { S.ocBusy = ''; render(); return; }
       S.ocBusy = '準備中…'; render();
-      const { data, urls } = await ocBuild(true, (n, total) => { S.ocBusy = `壓縮圖片 ${n}／${total}…`; render(); });
+      const { data, urls, stilled, big } = await ocBuild(true, (n, total) => { S.ocBusy = `壓縮圖片 ${n}／${total}…`; render(); });
       S.ocBusy = '發布網頁…'; render();
       // 網頁上的名片代碼用剛上傳好的圖片網址，第一次發布也能帶到設定
       const mp = myProfile(), pubP = Object.assign({}, mp, { ocUrl: mp.ocUrl || 'pending' });
       let code = ''; try { code = Card.encode(Object.assign({}, mp, { ocCard: ocCardOf(pubP) }), CLIENT() ? 'client' : 'artist'); } catch (e) { code = ''; }
       const html = OcPage.render(data, ocStyleOf(), Object.assign(ocOpts(undefined, code), { lite: true }));
-      if (html.length > 2000000) throw new Error('圖片太多，網頁超過 2MB，請減少幾張補充圖片再發布');
+      if (html.length > (big ? 9000000 : 2000000)) throw new Error(big ? '圖片太多，網頁超過 9MB，請減少幾張圖片再發布' : '圖片太多，網頁超過 2MB，請減少幾張補充圖片再發布');
       const r = await api.ocCall({ action: 'ocPage', html, slot: CLIENT() ? '' : 'artist', title: `${data.nickname || ''} ${OCW().of.slice(1)}` });
       if (!r.ok) throw new Error(r.error || '發布失敗');
       if (!r.page) throw new Error(OC_OLD);
       const url = String(r.base).replace(/\?.*$/, '') + (CLIENT() ? '?oc=1' : '?oc=2');
       S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocUrl: url, ocPub: {} });
       S.ocBusy = ''; await commit(); toast(auto ? `✓ 已自動更新網路上的${OCW().page}` : `✓ 已發布${OCW().page}`, 5000);
+      if (stilled && !big) scriptUpdateGuide(`${I18N.L('網頁已經發布，但有')} ${stilled} ${I18N.L('張 GIF 太大，網頁上先變成靜態圖。')}\n${I18N.L('目前的同步腳本只能放 2MB 的網頁；更新到第 11 版後可以放到 9MB，GIF 就會保留動畫。照下面步驟更新，再按「再試一次」。')}`, 'oc');
+      else if (stilled) toast(`${stilled} ${I18N.L('張 GIF 超過 3MB，網頁上會是靜態圖')}`, 6000);
       if (S.ocAgain) { S.ocAgain = false; A.ocPublish(null, true); }
     } catch (e) {
       S.ocBusy = ''; S.ocAgain = false; render();
@@ -3331,6 +3344,12 @@ const A = {
     for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.map((r) => r.image)].filter(Boolean)) await api.trashFile(f.file);
     S.db.commissions = S.db.commissions.filter((x) => x.id !== c.id);
     await commit('已刪除'); go('#/overview');
+  },
+  nsfwToggle: async (el) => {
+    const { slot, owner, fid } = el.dataset, sl = SLOTS[slot]; if (!sl) return;
+    const f = sl.list(owner).find((x) => x.id === fid); if (!f) return;
+    if (f.nsfw) delete f.nsfw; else f.nsfw = true;
+    await commit(f.nsfw ? '已標記 NSFW：網頁上會先確認年齡' : '已取消 NSFW');
   },
   worksRefresh: async (el) => {
     const cl = client(el.dataset.id); if (!cl || !cl.worksFrom || !cl.worksFrom.url || S.worksBusy) return;

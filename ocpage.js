@@ -21,9 +21,9 @@ function cleanSets(sets) {
   return (Array.isArray(sets) ? sets : []).slice(0, MAX_SETS).map((s, i) => ({
     id: str(s && s.id, 40) || 'oc' + i,
     name: str(s && s.name, 40).trim(),
-    image: s && s.image && s.image.file ? { file: String(s.image.file), name: str(s.image.name, 120) } : null,
+    image: s && s.image && s.image.file ? Object.assign({ file: String(s.image.file), name: str(s.image.name, 120) }, s.image.nsfw ? { nsfw: true } : {}) : null,
     extras: (Array.isArray(s && s.extras) ? s.extras : []).slice(0, MAX_EXTRAS).map((x, j) => (
-      x && x.kind === 'image' ? (x.image && x.image.file ? { id: str(x.id, 40) || 'x' + j, kind: 'image', image: { file: String(x.image.file), name: str(x.image.name, 120) }, text: str(x.text, 200) } : null)
+      x && x.kind === 'image' ? (x.image && x.image.file ? { id: str(x.id, 40) || 'x' + j, kind: 'image', image: Object.assign({ file: String(x.image.file), name: str(x.image.name, 120) }, x.image.nsfw ? { nsfw: true } : {}), text: str(x.text, 200) } : null)
         : { id: str(x && x.id, 40) || 'x' + j, kind: 'text', text: str(x && x.text, 1500).trim() }
     )).filter((x) => x && (x.kind === 'image' || x.text))
   })).filter((s) => s.name || s.image || s.extras.length);
@@ -80,6 +80,7 @@ function cardStatic(code, name) {
 <p class="cc-t">在「繪師委託帳本」按「貼上名片代碼」，就能把 ${h(name || '我')} 加進名冊</p><p class="cc-full">${h(code)}</p></div></section>`;
 }
 // 匯出時：頁籤樣式全部攤開、不要動畫、圖片立刻載入
+const GATE_CSS = `.agok{position:fixed;opacity:0;pointer-events:none}.agate{position:fixed;inset:0;z-index:999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(10,12,14,.72);-webkit-backdrop-filter:blur(26px);backdrop-filter:blur(26px)}.agok:checked+.agate{display:none}.agbox{max-width:420px;width:100%;background:#fff;color:#1F1D1A;border-radius:20px;padding:30px 26px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4)}.agicon{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:50%;background:#B42318;color:#fff;font-weight:800;font-size:22px}.agbox h2{margin:14px 0 8px;font-size:22px}.agbox p{margin:0 0 20px;line-height:1.7;color:#5E5A53}.agyes{display:block;padding:12px;border-radius:12px;background:#1E3F3B;color:#fff;font-weight:700;cursor:pointer}.agno{display:block;margin-top:10px;padding:10px;color:#5E5A53;font-size:14px}`;
 const STATIC_CSS = `html{background:var(--bg)}@page{margin:0}.thumbs img,.pimg img,.simg img,.card .main img{max-height:1100px!important}.tabs .tabbar{display:none}.tabs .pane{display:grid!important;margin-bottom:24px;break-inside:avoid}.pimg{position:static}
 .hd,.card,.pane,.sec{animation:none!important}.cc-full{margin:0;font:11px/1.5 Consolas,"Courier New",monospace;word-break:break-all;color:var(--muted);text-align:left}
 .card,.sec,.thumbs figure{break-inside:avoid}`;
@@ -92,9 +93,9 @@ function render(data, style, opts) {
   const kind = opts.kind === 'artist' || (!opts.kind && data.role === 'artist') ? 'artist' : 'client';
   const Wd = WORDS[kind];
   const sets = (data.sets || []).map((s, i) => ({
-    n: i + 1, name: s.name || `${Wd.item} ${i + 1}`, img: okImg(s.img),
+    n: i + 1, name: s.name || `${Wd.item} ${i + 1}`, img: okImg(s.img), nsfw: !!s.nsfw,
     texts: (s.extras || []).filter((x) => x.kind !== 'image' && x.text).map((x) => x.text),
-    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '' }))
+    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '', nsfw: !!x.nsfw }))
   }));
   const title = `${data.nickname || ''} ${Wd.title}`;
   // 動態 GIF 頭像：原圖放進圓框，用位置與大小做出裁切（畫布裁切會失去動畫）
@@ -106,15 +107,15 @@ function render(data, style, opts) {
   // 圖片點開放大（只用 CSS，不需要 JavaScript）
   const boxes = [];
   // data-s：第幾組（名片代碼匯入時用來把作品圖分回原本的分類）
-  const zoom = (src, alt, cls, sn) => {
+  const zoom = (src, alt, cls, sn, nsfw) => {
     if (!src) return '';
     const id = 'z' + boxes.length;
     // 發布版（lite）：放大圖不再重複放一份圖片資料，點開時由小程式從原圖複製過去，網頁大小省一半
     boxes.push(opts.lite ? `<a class="lb" id="${id}" href="#_"><img alt="${h(alt)}" data-z="${id}"></a>` : `<a class="lb" id="${id}" href="#_"><img src="${h(src)}" alt="${h(alt)}"></a>`);
-    return `<a class="zoom ${cls || ''}" href="#${id}"><img src="${h(src)}" alt="${h(alt)}"${sn ? ` data-s="${sn}"` : ''} loading="lazy"></a>`;
+    return `<a class="zoom ${cls || ''}" href="#${id}"><img src="${h(src)}" alt="${h(alt)}"${sn ? ` data-s="${sn}"` : ''}${nsfw ? ' data-n="1"' : ''} loading="lazy"></a>`;
   };
   const texts = (s) => (s.texts.length ? `<div class="txs">${s.texts.map((t) => `<p class="tx">${h(t)}</p>`).join('')}</div>` : '');
-  const thumbs = (s) => (s.imgs.length ? `<div class="thumbs">${s.imgs.map((x) => `<figure>${zoom(x.src, x.cap || s.name, '', s.n)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : '');
+  const thumbs = (s) => (s.imgs.length ? `<div class="thumbs">${s.imgs.map((x) => `<figure>${zoom(x.src, x.cap || s.name, '', s.n, x.nsfw)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : '');
   const links = socials.length ? `<nav class="links">${socials.map((s) => `<a href="${h(s.u)}" target="_blank" rel="noopener">${h(s.p || s.u.replace(/^https?:\/\/(www\.)?/, ''))}</a>`).join('')}</nav>` : '';
   let body = '';
   const n2 = (i) => String(i).padStart(2, '0');
@@ -126,27 +127,30 @@ function render(data, style, opts) {
   const head = `<header class="hd">${av}<div class="eyebrow">${Wd.eyebrow} · ${count}</div><h1>${h(data.nickname || title)}</h1>${intro}${links}</header>`;
   if (style === 'gallery') {
     body = `${head}
-    <main class="grid">${sets.map((s) => `<article class="card">${s.img ? zoom(s.img, s.name, 'main', s.n) : ''}<div class="cb"><div class="no">No.${n2(s.n)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></article>`).join('')}</main>`;
+    <main class="grid">${sets.map((s) => `<article class="card">${s.img ? zoom(s.img, s.name, 'main', s.n, s.nsfw) : ''}<div class="cb"><div class="no">No.${n2(s.n)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></article>`).join('')}</main>`;
   } else if (style === 'tabs') {
     body = `${head}
     <main class="tabs">${sets.map((s, i) => `<input type="radio" name="t" id="t${i}"${i ? '' : ' checked'}>`).join('')}
       <div class="tabbar"><div class="seg">${sets.map((s, i) => `<label for="t${i}">${h(s.name)}</label>`).join('')}</div></div>
-      ${sets.map((s, i) => `<section class="pane p${i}"><div class="pimg">${s.img ? zoom(s.img, s.name, 'main', s.n) : `<div class="noimg">${Wd.noimg}</div>`}</div><div class="pinfo"><div class="no">${Wd.item} ${n2(s.n)} / ${n2(sets.length)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></section>`).join('')}
+      ${sets.map((s, i) => `<section class="pane p${i}"><div class="pimg">${s.img ? zoom(s.img, s.name, 'main', s.n, s.nsfw) : `<div class="noimg">${Wd.noimg}</div>`}</div><div class="pinfo"><div class="no">${Wd.item} ${n2(s.n)} / ${n2(sets.length)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></section>`).join('')}
     </main>`;
   } else {
     body = `<header class="hd">${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>${intro}${links}</header>
-    <main>${sets.map((s, i) => `<section class="sec"><div class="rule"><span class="no">${n2(s.n)}</span>${s.name ? `<h2>${h(s.name)}</h2>` : ''}<span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid ${s.texts.length ? 'hastx' : 'notx'}">${s.texts.length ? `<aside class="stxt">${texts(s)}</aside>` : ''}${s.img ? `<div class="simg">${zoom(s.img, s.name, 'main', s.n)}</div>` : ''}</div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
+    <main>${sets.map((s, i) => `<section class="sec"><div class="rule"><span class="no">${n2(s.n)}</span>${s.name ? `<h2>${h(s.name)}</h2>` : ''}<span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid ${s.texts.length ? 'hastx' : 'notx'}">${s.texts.length ? `<aside class="stxt">${texts(s)}</aside>` : ''}${s.img ? `<div class="simg">${zoom(s.img, s.name, 'main', s.n, s.nsfw)}</div>` : ''}</div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
   }
   // 推薦繪師（委託者的設定網頁最下面）：圖、繪師名字、繪師的名片代碼
   const recs = (Array.isArray(data.recs) ? data.recs : []).slice(0, 5).map((r) => ({ img: okImg(r && r.img), name: str(r && r.name, 40).trim(), code: okCode(r && r.code), note: str(r && r.note, 120).trim(), nsfw: !!(r && r.nsfw) })).filter((r) => r.img && r.name);
   const web = (okUrl(opts.webUrl) || WEB_APP).replace(/#.*$/, '');
   const recHtml = !recs.length ? '' : `<section class="recs" aria-label="推薦繪師"><div class="eyebrow">推薦繪師</div><p class="recs-t">${h(data.nickname || '')} 委託過、推薦給你的繪師</p><div class="recgrid">${recs.map((r) => `<article class="rc"><div class="rc-img${r.nsfw ? ' nsfw' : ''}"><img alt="${h(r.name)} 的作品" src="${h(r.img)}">${!r.nsfw ? '' : opts.static ? '<span class="rc-veil">NSFW</span>' : '<button type="button" class="rc-veil">NSFW<small>點一下顯示</small></button>'}</div><div class="rcb"><b class="rc-n">${h(r.name)}</b>${r.note ? `<p class="rc-note">${h(r.note)}</p>` : ''}${!r.code ? '' : opts.static ? `<p class="cc-full">${h(r.code)}</p>` : `<div class="cc-row"><input class="cc-code" readonly value="${h(r.code)}" aria-label="${h(r.name)} 的名片代碼" onclick="this.select()"><button type="button" class="cc-btn rc-copy">複製代碼</button></div><a class="cc-open rc-open" href="${PROTO}card/${h(r.code)}" data-web="${h(web + '#/card/' + r.code)}" target="_top">加入名冊</a>`}</div></article>`).join('')}</div></section>${opts.static ? '' : REC_JS}`;
-  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (recs.length ? RECS_CSS : '') + (opts.static ? STATIC_CSS : '');
+  // 有 NSFW 圖：打開網頁先確認年齡（不用 JavaScript，勾選後遮罩消失；匯出圖片／PDF 不加）
+  const hasNsfw = !!data.avatarNsfw || sets.some((s) => s.nsfw || s.imgs.some((x) => x.nsfw)) || recs.some((r) => r.nsfw);
+  const gate = hasNsfw && !opts.static ? `<input type="checkbox" id="agok" class="agok" aria-hidden="true"><div class="agate" role="dialog" aria-modal="true" aria-labelledby="agt"><div class="agbox"><div class="agicon">18+</div><h2 id="agt">內含 R18 圖面</h2><p>這個網頁有成人向（NSFW）的圖片。請確認你已年滿 18 歲，再繼續觀看。</p><label for="agok" class="agyes">我已滿 18 歲，繼續觀看</label><a class="agno" href="https://www.google.com/" target="_top" rel="noopener">未滿 18 歲，離開</a></div></div>` : '';
+  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (recs.length ? RECS_CSS : '') + (opts.static ? STATIC_CSS : '') + (gate ? GATE_CSS : '');
   const code = okCode(opts.card);
   const cc = !code ? '' : opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
   if (opts.static) body = body.replace(/ loading="lazy"/g, '');
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${code ? `<meta name="alcard" content="${h(code)}">` : ''}${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
-<body class="s-${style}">${body}${cc}${recHtml}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+<body class="s-${style}">${gate}${body}${cc}${recHtml}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
 }
 
 // 每個樣式的預設配色；使用者選了底色時，文字、卡片、框線顏色依底色深淺自動算
@@ -282,10 +286,10 @@ function rawUrl(ocUrl) { return OC_URL_RE.test(String(ocUrl || '')) ? ocUrl + '&
 function extractImages(html) {
   const out = [], seen = new Set();
   const unh = (t) => String(t).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  const re = /<img src="(data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)" alt="([^"]*)"( data-s="(\d+)")?/g;
+  const re = /<img src="(data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)" alt="([^"]*)"( data-s="(\d+)")?( data-n="1")?/g;
   let m;
   // set：第幾組（1.7.1 起的網頁才有；舊網頁是 0）
-  while ((m = re.exec(String(html || ''))) && out.length < 60) { if (seen.has(m[1])) continue; seen.add(m[1]); out.push({ src: m[1], name: unh(m[2]).slice(0, 80), set: +(m[4] || 0) }); }
+  while ((m = re.exec(String(html || ''))) && out.length < 60) { if (seen.has(m[1])) continue; seen.add(m[1]); out.push({ src: m[1], name: unh(m[2]).slice(0, 80), set: +(m[4] || 0), nsfw: !!m[5] }); }
   return out;
 }
 const API = { WEB_APP, rawUrl, extractImages, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
