@@ -5,14 +5,14 @@
 - **繪師帳**：記錄接到的委託、收款、死線，可以做公開排單。
 - **委託者帳**：記錄你委託繪師的進度、付款、交稿日，並為每位繪師建一張資料卡（排單頁、價目表、收款方式）。
 
-目前版本：**1.7.1**｜製作人 肯茲｜問題回報：leihustore@gmail.com
+目前版本：**1.7.2**｜製作人 肯茲｜問題回報：leihustore@gmail.com
 
 ## 下載
 
 | 版本 | 下載 | 說明 |
 |---|---|---|
-| Windows 安裝版 | [ArtistLedger-Setup-1.7.1.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.7.1.exe) | 一般使用者選這個 |
-| Windows 免安裝版 | [ArtistLedger-Portable-1.7.1.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.7.1.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
+| Windows 安裝版 | [ArtistLedger-Setup-1.7.2.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.7.2.exe) | 一般使用者選這個 |
+| Windows 免安裝版 | [ArtistLedger-Portable-1.7.2.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.7.2.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
 | 網頁版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手機瀏覽器打開，加到主畫面 |
 
 檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。
@@ -22,7 +22,7 @@
 - 委託人／繪師資料卡：標籤、社群與聯繫方式、角色設定圖與參考資料、委託歷史、聯繫紀錄都在同一張卡。
 - 標籤與搜尋：名冊上點標籤就篩選；搜尋會找名字、標籤、聯繫方式、備註和委託項目。
 - 新增委託可選「快速記錄」（只填繪師、項目、金額、訂金）或「完整」輸入。
-- 修改過程圖版本與並排比較、完稿圖庫、交稿行事曆、到期提醒。
+- 修改過程圖版本與並排比較、完稿圖庫（可依名冊、完成時間、委託種類分組排序，搜尋關鍵字與日期區間）、交稿行事曆、到期提醒。
 - 行事曆與排程：可以加「記事」和「場次活動」。場次活動記活動日期與時間、場地、攤位、送稿截止日、廠商資訊與格式備註（尺寸、解析度、出血、色彩模式、檔案格式），可連結相關委託，也能「複製成新活動」；送稿截止與活動前會提醒。
 - 繁體中文／English 介面切換（「設定與備份 › 外觀」），每台裝置可各自選。
 - 自動備份（電腦版）：改完一分鐘後、開機時、每 6 小時自動備份到你指定的資料夾（例如 Google 雲端硬碟電腦版、外接硬碟）。
@@ -42,7 +42,8 @@
 - **QR code 原始網址**：要印在實體卡片上時，可以選不經過縮網址服務的原始網址。
 - **自訂收款方式／給款方式、額外加收**：收款方式和款項項目可以自己增減；記一筆時能同時加小費、修圖費等，會加到總額。
 - **GIF 動圖**：資料卡頭像、作品集、完稿與收稿圖庫都能放 GIF，動畫會保留；發布的網頁也會動（同步腳本要更新到第 12 版，網頁上限 20MB，單張超過 7MB 的 GIF 會變靜態圖）。
-- **名冊裡的繪師作品集**：繪師發布作品集網頁後，對方用長代碼或短代碼匯入，名冊資料頁就會依分類顯示作品圖，也能按「重新抓取」拿最新作品。
+- **名冊裡的繪師作品集**：繪師發布作品集網頁後，對方用長代碼或短代碼匯入，名冊資料頁就會依分類顯示作品圖（可切換原比例或正方形），也能按「重新抓取」拿最新作品。
+- **搬到另一筆**：同一個人在名冊有兩筆資料時，可以把委託歷史、款項和圖片全部搬到另一筆，再刪掉舊的那筆。
 - **資料卡自動更新網頁**：發布過一次後，存好資料卡就會自動更新網路上的網頁；還沒發布時會提醒先完成 Apps Script 網頁應用程式設定。
 - **NSFW 標記**：所有放圖的地方都能標記 NSFW，縮圖會霧化；發布的網頁有 NSFW 圖時，打開會先確認是否已滿 18 歲。
 - 介面字體使用 jf open 粉圓（OFL 授權）。
@@ -52,13 +53,13 @@
 ## 電腦版（Windows 10／11）
 
 ### 安裝版
-1. 下載 `ArtistLedger-Setup-1.7.1.exe` 並執行。
+1. 下載 `ArtistLedger-Setup-1.7.2.exe` 並執行。
 2. Windows 若跳出「Windows 已保護您的電腦」，按「其他資訊 › 仍要執行」（程式沒有付費的程式碼簽章，所以會出現這個提示）。
 3. 不需要系統管理員權限。資料存在「文件\ArtistLedger」，解除安裝時不會刪除。
 4. 第一次開啟會有設定精靈，記得到「設定與備份」加一個備份位置。
 
 ### 免安裝版
-1. 下載 `ArtistLedger-Portable-1.7.1.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
+1. 下載 `ArtistLedger-Portable-1.7.2.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
 2. 之後執行資料夾裡的 `ArtistLedger.exe`。資料存在同資料夾的 `data`，整個資料夾可以帶著走。
 3. 請不要刪掉資料夾裡的 `portable.txt`，也不要放在「Program Files」。
 4. 免安裝版沒有開始功能表捷徑，Windows 可能不會跳提醒，到「設定與備份」按「建立桌面與開始功能表捷徑」即可。
