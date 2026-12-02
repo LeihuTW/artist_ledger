@@ -437,9 +437,14 @@ function vOverview() {
     // 階段被刪掉的委託放到第一欄
     const known = new Set(set.stages.map((s) => s.id));
     cols[0].items.push(...list.filter((c) => !c.closed && !known.has(c.stageId)));
-    if (v.showClosed) cols.push({ id: '__closed', name: '結案', items: list.filter((c) => c.closed) });
+    // 自己把某個階段取名成「結案」時，已結案的委託就放進那一欄，不再多一欄同名的「結案」
+    if (v.showClosed) {
+      const same = cols.find((col) => /^(已)?結案$/.test(String(col.name).trim()));
+      if (same) { same.items.push(...list.filter((c) => c.closed)); same.merged = true; }
+      else cols.push({ id: '__closed', name: '結案', items: list.filter((c) => c.closed) });
+    }
     body = `<div class="board" style="grid-template-columns:repeat(${cols.length},minmax(150px,1fr))">${cols.map((col) => `
-      <section class="colm" data-stage="${col.id}" aria-label="${esc(col.name)}">
+      <section class="colm" data-stage="${col.id}"${col.merged ? ' data-merged="1"' : ''} aria-label="${esc(col.name)}">
         <div class="colm-h">${esc(col.name)}<span>${col.items.length}</span></div>
         ${col.items.map(cardHtml).join('')}
       </section>`).join('')}</div>
@@ -3902,6 +3907,7 @@ document.addEventListener('drop', async (e) => {
   const col = e.target.closest('.colm');
   if (cid && col) {
     const c = comm(cid); const sid = col.dataset.stage;
+    if (c.closed && col.dataset.merged) return; // 已結案的卡片拖回同一欄：不動
     if (sid === '__closed') { closeCommission(c); await commit(`「${c.title}」→ 結案`); } else await changeStage(cid, sid);
     return;
   }
