@@ -111,8 +111,13 @@ const sizeTxt = (b) => !b ? '' : b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b > 1e
 const clientOf = (c) => S.db.clients.find((x) => x.id === c.clientId);
 const comm = (id) => S.db.commissions.find((c) => c.id === id);
 const client = (id) => S.db.clients.find((c) => c.id === id);
+// 同好名冊（繪師帳）／好友名冊（委託者帳）
+const isFriend = (cl) => !!cl && cl.group === 'friend';
+const rosterOf = (cl) => (isFriend(cl) ? 'friends' : 'clients');
 const nickOf = (cl) => cl ? pv(cl.nickname || cl.name || '（未命名）') : '（未指定）';
 const initial = (cl) => (nickOf(cl).trim()[0] || '?').toUpperCase();
+// 名冊的圓形頭像：有名片代碼帶來的頭像就顯示，沒有就顯示名字第一個字
+const avHtml = (cl, cls) => (cl.avatar && cl.avatar.file && !PV() ? `<div class="av ${cls || ''} avimg"><img src="${imgUrl(cl.avatar.file)}" alt=""></div>` : `<div class="av ${cls || ''}">${esc(initial(cl))}</div>`);
 // 固定選項：值維持中文（資料與名片代碼用），顯示文字跟著語言
 const optListT = (arr, sel) => arr.map((v) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${escT(v)}</option>`).join('');
 const optList = (arr, sel) => arr.map((v) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
@@ -174,10 +179,10 @@ function render() {
   if (!S.db) return;
   document.body.classList.toggle('privacy', PV());
   const r = route();
-  const views = { overview: vOverview, c: vCommission, clients: vClients, client: vClient, payments: vPayments, calendar: vCalendar, gallery: vGallery, sync: vSync, settings: vSettings, more: vMore, mycard: vMyCard, about: vAbout };
-  const navKey = { c: 'overview', client: 'clients' }[r.name] || r.name;
+  const views = { overview: vOverview, c: vCommission, clients: () => vClients(false), friends: () => vClients(true), client: vClient, payments: vPayments, calendar: vCalendar, gallery: vGallery, sync: vSync, settings: vSettings, more: vMore, mycard: vMyCard, about: vAbout };
+  const navKey = { c: 'overview', client: rosterOf(client(r.id)) }[r.name] || r.name;
   document.querySelectorAll('#side a').forEach((a) => a.classList.toggle('on', a.dataset.nav === navKey));
-  const tabKey = ['gallery', 'sync', 'settings', 'mycard', 'about'].includes(navKey) ? 'more' : navKey;
+  const tabKey = ['gallery', 'sync', 'settings', 'mycard', 'about', 'friends'].includes(navKey) ? 'more' : navKey;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.nav === tabKey));
   sideNav();
   const fn = views[r.name];
@@ -283,7 +288,7 @@ async function deliverCheck(id) {
 
 async function maybeClose(id) {
   const c = comm(id);
-  if (!c || c.closed || !M.isDelivered(S.db, c) || !(Number(c.price) > 0) || M.unpaid(c) > 0) return;
+  if (!c || c.closed || !M.isDelivered(S.db, c) || !(M.totalDue(c) > 0) || M.unpaid(c) > 0) return;
   if (!(await confirmBox('款項已收齊，要結案嗎？', `「${c.title || c.type}」已交付，款項也收齊了。結案後會從看板移到「已結案」。`, EN() ? 'Close' : '結案'))) return;
   closeCommission(comm(id));
   await commit('已結案');
@@ -316,7 +321,7 @@ function deadlineInfo0(c) {
 }
 function payInfo(c) { return M.swapTerms(payInfo0(c), BOOK()); }
 function payInfo0(c) {
-  const price = Number(c.price) || 0, paid = M.paidTotal(c);
+  const price = M.totalDue(c), paid = M.paidTotal(c);
   if (!price) return paid ? `已收 ${money(paid)}` : '未報價';
   if (paid >= price) return '已收齊 ✓';
   if (!paid) return '尚未收款';
@@ -429,7 +434,7 @@ function vOverview() {
         return `<tr class="click" data-act="openC" data-id="${c.id}">
           <td>${esc(c.code)}</td><td>${esc(nickOf(clientOf(c)))}</td><td>${esc(c.title)}</td><td>${esc(c.type)}</td>
           <td>${escT(c.closed ? '結案' : M.stageOf(S.db, c).name)}</td><td class="${d.cls}">${escT(d.txt)}</td>
-          <td>${money(c.price)}</td><td>${escT(payInfo(c))}</td><td>${M.countedRevisions(c)} / ${c.freeRevisions}</td>
+          <td>${money(M.totalDue(c))}</td><td>${escT(payInfo(c))}</td><td>${M.countedRevisions(c)} / ${c.freeRevisions}</td>
           ${CLIENT() ? '' : `<td>${c.sourceFiles.length ? '✓' : (M.isDelivered(S.db, c) || c.closed ? '<span class="tag warn">缺</span>' : '—')}</td>`}</tr>`;
       }).join('') || '<tr><td colspan="10" class="empty">沒有符合條件的委託</td></tr>'}</tbody></table></div>`;
   }
@@ -487,7 +492,7 @@ function cardHtml(c) {
   const missing = !CLIENT() && (M.isDelivered(S.db, c) || c.closed) && !c.sourceFiles.length;
   return `<a href="#/c/${c.id}" class="card" draggable="true" data-card="${c.id}">
     <div class="row" style="gap:10px;flex-wrap:nowrap">
-      <div class="av">${esc(initial(cl))}</div>
+      ${avHtml(cl)}
       <div style="min-width:0"><div style="font-weight:700">${esc(nickOf(cl))}</div><div class="sub" style="font-size:12px">${esc(c.title || c.type)}</div></div>
     </div>
     <div class="between" style="margin-top:9px;font-size:12px"><span class="${d.cls}">${escT(d.txt)}</span><span class="sub" style="font-size:12px">${escT(payInfo(c))}</span></div>
@@ -501,7 +506,7 @@ function vCommission(id) {
   const c = comm(id);
   if (!c) return `<div class="panel empty">找不到這筆委託。<a href="#/overview">回總覽</a></div>`;
   const cl = clientOf(c), set = S.db.settings, idx = M.stageIndex(S.db, c), d = deadlineInfo(c);
-  const price = Number(c.price) || 0, paid = M.paidTotal(c);
+  const price = M.totalDue(c), base = Number(c.price) || 0, extra = M.extraTotal(c), paid = M.paidTotal(c);
   const revs = c.revisions.slice().reverse();
   const used = M.countedRevisions(c);
   const lastBk = S.db.meta.lastBackup;
@@ -595,12 +600,12 @@ function vCommission(id) {
       </section>
 
       <section class="panel">
-        <div class="between"><h2>收款紀錄</h2><span class="sub">報價 ${money(price)}</span></div>
+        <div class="between"><h2>收款紀錄</h2><span class="sub">${extra ? `報價 ${money(base)} ＋ 額外 ${money(extra)} ＝ <b>${money(price)}</b>` : `報價 ${money(price)}`}</span></div>
         <div class="bar big mt"><i style="width:${price ? Math.min(100, (paid / price) * 100) : 0}%"></i></div>
         <div class="sub" style="margin-top:6px">已收 ${money(paid)}${price ? `（${Math.round((paid / price) * 100)}%）` : ''}｜未收 ${money(M.unpaid(c))}</div>
         <table class="t mt"><thead><tr><th>項目</th><th>金額</th><th>狀態</th><th></th></tr></thead><tbody>
         ${c.payments.map((p) => `<tr>
-          <td><span style="white-space:nowrap">${esc(p.label)}</span>${p.proof ? ` <button class="btn sm ghost" style="padding:0 4px" data-act="viewProof" data-owner="${c.id}" data-pid="${p.id}" aria-label="看匯款截圖">🧾</button>` : ''}<div class="sub" style="font-size:12px">${esc([p.method, p.source, pv(M.accountLabel(S.db, p.account)), CLIENT() && p.payer ? '→ ' + pv(p.payer) : ''].filter(Boolean).join('｜'))}</div>${p.note ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(p.note)}</div>` : ''}</td>
+          <td><span style="white-space:nowrap">${esc(p.label)}</span>${p.extra ? ' <span class="tag xtag">額外</span>' : ''}${p.proof ? ` <button class="btn sm ghost" style="padding:0 4px" data-act="viewProof" data-owner="${c.id}" data-pid="${p.id}" aria-label="看匯款截圖">🧾</button>` : ''}<div class="sub" style="font-size:12px">${esc([p.method, p.source, pv(M.accountLabel(S.db, p.account)), CLIENT() && p.payer ? '→ ' + pv(p.payer) : ''].filter(Boolean).join('｜'))}</div>${p.note ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(p.note)}</div>` : ''}</td>
           <td>${amt(p.amount)}</td>
           <td><button class="btn sm ${p.status === 'paid' ? '' : 'danger'}" data-act="payToggle" data-owner="${c.id}" data-pid="${p.id}">${p.status === 'paid' ? `${esc(md(p.date))} 已收` : '未收'}</button></td>
           <td><button class="btn sm ghost" data-act="payEdit" data-owner="${c.id}" data-pid="${p.id}">編輯</button></td></tr>`).join('') || '<tr><td colspan="4" class="sub">還沒有收款紀錄</td></tr>'}
@@ -640,9 +645,9 @@ function vCommission(id) {
 
 // ───────── 委託人 ─────────
 // 所有標籤與使用次數（多到少）
-function allTags() {
+function allTags(fr) {
   const m = new Map();
-  S.db.clients.forEach((cl) => cl.tags.forEach((t) => m.set(t, (m.get(t) || 0) + 1)));
+  S.db.clients.filter((cl) => fr === undefined || isFriend(cl) === fr).forEach((cl) => cl.tags.forEach((t) => m.set(t, (m.get(t) || 0) + 1)));
   return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'));
 }
 // 名冊搜尋：名字、暱稱、標籤、社群、聯繫方式、備註、委託項目
@@ -651,26 +656,27 @@ function clientText(cl) {
   return [cl.name, cl.nickname, cl.tags.join(' '), cl.socials.map((x) => x.platform + ' ' + x.url).join(' '), cl.contacts.map((x) => x.type + ' ' + x.value).join(' '),
     cl.notes, cl.terms, (cl.payMethods || []).map((x) => x.label || '').join(' '), cs.map((c) => c.code + ' ' + c.title + ' ' + c.type).join(' ')].join(' ').toLowerCase();
 }
-function vClients() {
+function vClients(fr) {
   const q = S.view.q.trim().toLowerCase(), tag = S.view.ctag;
-  const tags = allTags();
-  const list = S.db.clients.filter((cl) => (!tag || cl.tags.includes(tag)) && (!q || q.split(/\s+/).every((w) => clientText(cl).includes(w))))
+  const tags = allTags(fr), pool = S.db.clients.filter((cl) => isFriend(cl) === fr);
+  const list = pool.filter((cl) => (!tag || cl.tags.includes(tag)) && (!q || q.split(/\s+/).every((w) => clientText(cl).includes(w))))
     .sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant'));
-  return `<div class="between"><h1>委託人名冊</h1>
+  return `<div class="between"><h1>${fr ? '同好名冊' : '委託人名冊'}</h1>
     <div class="row"><label class="search"><span aria-hidden="true">🔍</span><input type="search" data-input="q" value="${esc(S.view.q)}" placeholder="搜尋名字、標籤、備註、委託項目" aria-label="搜尋"></label>
-    <button class="btn" data-act="cardPaste">貼上名片代碼</button>
-    <button class="btn pri" data-act="newClient">＋ 新增委託人</button></div></div>
-    ${tags.length ? `<div class="tagbar mt" role="group" aria-label="依標籤篩選"><button class="tchip${tag ? '' : ' on'}" data-act="ctag" data-tag="" aria-pressed="${!tag}">全部 ${S.db.clients.length}</button>${tags.map(([t, n]) => `<button class="tchip${t === tag ? ' on' : ''}" data-act="ctag" data-tag="${esc(t)}" aria-pressed="${t === tag}">#${esc(t)} ${n}</button>`).join('')}</div>` : ''}
+    <button class="btn" data-act="cardPaste" data-group="${fr ? 'friend' : ''}">貼上名片代碼</button>
+    <button class="btn pri" data-act="newClient" data-group="${fr ? 'friend' : ''}">${fr ? '＋ 新增同好' : '＋ 新增委託人'}</button></div></div>
+    ${fr ? '<p class="hint" style="margin:6px 0 0">放不是委託對象、但想記下來的人：一起畫圖的朋友、同好、合作對象。這裡的人不會出現在新增委託的選單裡。</p>' : ''}
+    ${tags.length ? `<div class="tagbar mt" role="group" aria-label="依標籤篩選"><button class="tchip${tag ? '' : ' on'}" data-act="ctag" data-tag="" aria-pressed="${!tag}">全部 ${pool.length}</button>${tags.map(([t, n]) => `<button class="tchip${t === tag ? ' on' : ''}" data-act="ctag" data-tag="${esc(t)}" aria-pressed="${t === tag}">#${esc(t)} ${n}</button>`).join('')}</div>` : ''}
     ${q || tag ? `<p class="sub" style="margin:8px 0 0">找到 ${list.length} 位</p>` : ''}
     <div class="cgrid mt">${list.map((cl) => {
       const cs = S.db.commissions.filter((c) => c.clientId === cl.id);
       const act = cs.filter((c) => !c.closed).length;
       return `<button class="ccard" data-act="openClient" data-id="${cl.id}">
-        <div class="av">${esc(initial(cl))}</div>
+        ${avHtml(cl)}
         <div style="min-width:0"><div style="font-weight:700">${esc(nickOf(cl))}</div>
         <div class="sub" style="font-size:12px">${esc(pv(cl.name || ''))}${cl.name && cs.length ? '｜' : ''}${cs.length ? `委託 ${cs.length} 件${act ? `（進行中 ${act}）` : ''}` : ''}</div>
         <div style="margin-top:4px">${cl.tags.slice(0, 4).map((t) => `<span class="tag pri${t === tag ? ' hit' : ''}">#${esc(t)}</span>`).join(' ')}</div></div></button>`;
-    }).join('') || `<div class="panel empty">${q || tag ? '找不到符合的委託人' : '還沒有委託人'}</div>`}</div>`;
+    }).join('') || `<div class="panel empty">${q || tag ? (fr ? '找不到符合的同好' : '找不到符合的委託人') : (fr ? '還沒有同好。貼上對方的名片代碼，或按「＋ 新增同好」。' : '還沒有委託人')}</div>`}</div>`;
 }
 
 // 繪師資料卡（委託者帳）：排單與價目、繪師的收款方式
@@ -688,21 +694,22 @@ function artistExtras(cl) {
 function vClient(id) {
   const cl = client(id);
   if (!cl) return `<div class="panel empty">找不到這位委託人。<a href="#/clients">回名冊</a></div>`;
+  const fr = isFriend(cl);
   const cs = S.db.commissions.filter((c) => c.clientId === cl.id).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
   const finals = cs.flatMap((c) => c.finals.map((f) => ({ f, c })));
-  const total = cs.reduce((a, c) => a + (Number(c.price) || 0), 0);
+  const total = cs.reduce((a, c) => a + M.totalDue(c), 0);
   const logs = cl.logs.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const channels = [...new Set([...cl.contacts.map((x) => x.type), 'Discord', 'LINE', 'Email', 'X 私訊', 'FB 私訊', '其他'])];
   return `
   <div class="split">
     <div class="aside" style="max-width:420px">
-      <a href="#/clients" class="sub">← 委託人名冊</a>
+      <a href="#/${fr ? 'friends' : 'clients'}" class="sub">← ${fr ? '同好名冊' : '委託人名冊'}</a>
       <section class="panel col">
-        <div class="row" style="flex-wrap:nowrap"><div class="av lg">${esc(initial(cl))}</div>
+        <div class="row" style="flex-wrap:nowrap">${avHtml(cl, 'lg')}
           <div><h1 style="font-size:22px">${esc(nickOf(cl))}</h1><div class="sub">${cl.name ? `本名：${esc(pv(cl.name))}` : ''}${cl.nickname && cl.name ? '｜' : ''}${cl.nickname ? `暱稱：${esc(pv(cl.nickname))}` : ''}</div></div></div>
-        <div class="row" style="gap:6px">${CLIENT() && cl.openStatus ? `<span class="tag ${cl.openStatus === '開放接單' ? 'pri' : 'warn'}">${escT(cl.openStatus)}</span>` : ''}${cl.tags.map((t) => `<span class="tag pri tagx"><button type="button" class="tlink" data-act="ctagGo" data-tag="${esc(t)}" title="看所有有這個標籤的委託人">#${esc(t)}</button><button type="button" class="tdel" data-act="tagDel" data-id="${cl.id}" data-tag="${esc(t)}" aria-label="移除標籤 ${esc(t)}">×</button></span>`).join('')}
+        <div class="row" style="gap:6px">${fr ? '<span class="tag">同好</span>' : ''}${CLIENT() && cl.openStatus ? `<span class="tag ${cl.openStatus === '開放接單' ? 'pri' : 'warn'}">${escT(cl.openStatus)}</span>` : ''}${cl.tags.map((t) => `<span class="tag pri tagx"><button type="button" class="tlink" data-act="ctagGo" data-tag="${esc(t)}" title="看所有有這個標籤的委託人">#${esc(t)}</button><button type="button" class="tdel" data-act="tagDel" data-id="${cl.id}" data-tag="${esc(t)}" aria-label="移除標籤 ${esc(t)}">×</button></span>`).join('')}
           <form class="tagadd" data-form="tagAdd" data-owner="${cl.id}"><input type="text" name="tag" list="alltags-dl" placeholder="＋ 標籤" aria-label="新增標籤"><datalist id="alltags-dl">${allTags().filter(([t]) => !cl.tags.includes(t)).map(([t]) => `<option value="${esc(t)}">`).join('')}</datalist></form></div>
-        ${CLIENT() ? artistExtras(cl) : ''}
+        ${CLIENT() && (!fr || cl.queueUrl || cl.priceUrl || cl.terms || cl.payMethods.length) ? artistExtras(cl) : ''}
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">社群連結</h3>
           ${cl.socials.map((s) => `<div><a href="${esc(s.url)}" data-act="ext" data-url="${esc(s.url)}">${esc(s.platform)}　${PV() ? '（隱私模式）' : esc(s.url.replace(/^https?:\/\/(www\.)?/, ''))} ↗</a></div>`).join('') || '<div class="sub">—</div>'}</div>
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">聯繫管道</h3>
@@ -710,10 +717,10 @@ function vClient(id) {
           ${cl.replyTime ? `<div class="sub">回覆時段：${esc(cl.replyTime)}</div>` : ''}</div>
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">私人備註（不會出現在公開排單和表格）</h3>
           <div style="white-space:pre-wrap;background:var(--stripe);border:1px solid var(--line2);border-radius:8px;padding:10px;line-height:1.7">${PV() ? '（隱私模式中不顯示）' : esc(cl.notes || '—')}</div></div>
-        <div class="row"><button class="btn" data-act="editClient" data-id="${cl.id}">編輯資料</button><button class="btn pri" data-act="newCommissionFor" data-id="${cl.id}">＋ 為他新增委託</button>
+        <div class="row"><button class="btn" data-act="editClient" data-id="${cl.id}">編輯資料</button>${fr ? '' : `<button class="btn pri" data-act="newCommissionFor" data-id="${cl.id}">＋ 為他新增委託</button>`}
           <span class="grow"></span><button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
       </section>
-      ${CLIENT() ? recPanel(cl, cs) : ''}
+      ${CLIENT() && !fr ? recPanel(cl, cs) : ''}
       <section class="panel">
         <h2>聯繫簡易紀錄</h2>
         <form class="col mt" data-form="addLog" data-owner="${cl.id}" style="gap:8px">
@@ -730,12 +737,12 @@ function vClient(id) {
         <div class="mt">${thumbs(cl.refs, 'clientRefs', cl.id)}</div>
         ${dropZone('clientRefs', cl.id, '＋ 拖曳角色設定圖、配色表、參考姿勢到這裡')}
         ${refItemsBlock('client', cl.id, cl.refItems)}</section>
-      <section class="panel"><div class="between"><h2 style="margin:0">完成作品</h2><button class="btn sm pri" data-act="quickFinal" data-id="${cl.id}" title="快速記錄一筆已結帳、已拿到圖的委託">＋ 匯入圖片</button></div>
-        <div class="thumbs mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
-          <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>
-      ${CLIENT() ? '' : `<section class="panel"><h2>委託歷史</h2>
+      ${fr && !finals.length ? '' : `<section class="panel"><div class="between"><h2 style="margin:0">完成作品</h2><button class="btn sm pri" data-act="quickFinal" data-id="${cl.id}" title="快速記錄一筆已結帳、已拿到圖的委託">＋ 匯入圖片</button></div>
+        <div class="thumbs fit mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
+          <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>`}
+      ${CLIENT() || fr ? '' : `<section class="panel"><h2>委託歷史</h2>
         <div class="scroll-x mt"><table class="t" style="min-width:560px"><thead><tr><th>編號</th><th>項目</th><th>金額</th><th>狀態</th><th>死線／交付</th></tr></thead><tbody>
-        ${cs.map((c) => `<tr class="click" data-act="openC" data-id="${c.id}"><td>${esc(c.code)}</td><td>${esc(c.title)}</td><td>${money(c.price)}</td>
+        ${cs.map((c) => `<tr class="click" data-act="openC" data-id="${c.id}"><td>${esc(c.code)}</td><td>${esc(c.title)}</td><td>${money(M.totalDue(c))}</td>
           <td>${c.closed ? '<span style="color:var(--ok)">結案</span>' : `<span class="warnc">${esc(M.stageOf(S.db, c).name)}</span>`}</td><td>${esc(c.closed ? (c.closedAt || '') : (c.deadline || '未定'))}</td></tr>`).join('') || '<tr><td colspan="5" class="sub">還沒有委託</td></tr>'}
         </tbody></table></div>
         <div class="sub mt">累計委託 ${cs.length} 件｜累計金額 ${money(total)}</div></section>`}
@@ -763,13 +770,13 @@ function recPanel(cl, cs) {
     ...cs.map((c) => ({ k: 'c', date: c.startDate || '', c })),
     ...(cl.records || []).map((r) => ({ k: 'r', date: r.date || '', r }))
   ].sort((a, b) => b.date.localeCompare(a.date));
-  const total = cs.reduce((a, c) => a + (Number(c.price) || 0), 0) + (cl.records || []).reduce((a, r) => a + (Number(r.fee) || 0), 0);
+  const total = cs.reduce((a, c) => a + M.totalDue(c), 0) + (cl.records || []).reduce((a, r) => a + (Number(r.fee) || 0), 0);
   const row = (it) => {
     if (it.k === 'c') {
       const c = it.c;
       const st = c.closed ? '<span style="color:var(--ok)">結案</span>' : `<span class="warnc">${esc(M.stageOf(S.db, c).name)}</span>`;
       return `<div class="rec">
-        <div class="between" style="flex-wrap:nowrap"><span class="sub">${esc(c.startDate || '日期未填')}</span><b class="recfee">${money(c.price)}</b></div>
+        <div class="between" style="flex-wrap:nowrap"><span class="sub">${esc(c.startDate || '日期未填')}</span><b class="recfee">${money(M.totalDue(c))}</b></div>
          <button type="button" class="rect reclink" data-act="openC" data-id="${c.id}">${esc(c.title)} ›</button>
         <div class="sub" style="font-size:12.5px"><span class="tag" style="font-size:11.5px;padding:1px 8px">帳本委託</span> ${esc(c.code)}｜${st}｜已付 ${money(M.paidTotal(c))}</div>
         ${c.finals.length ? `<div class="recimgs">${c.finals.map((f) => recThumb(f, 'finals', c.id)).join('')}</div>` : ''}
@@ -960,7 +967,7 @@ function vGallery() {
   const gc = galleryCols();
   return `<div class="between"><h1>作品圖庫</h1><div class="row"><label class="chk"><input type="checkbox" data-chg="galleryRev" ${S.view.galleryRev ? 'checked' : ''}> 也顯示修改過程圖</label>
     <div class="seg" role="group" aria-label="一排幾張">${['3', '6', '8'].map((n) => `<button type="button" data-act="gcols" data-v="${n}" aria-pressed="${n === gc}" class="${n === gc ? 'on' : ''}">${n} 欄</button>`).join('')}</div></div></div>
-  <div class="thumbs gal gcols-${gc} mt">${items.map((x) => `
+  <div class="thumbs gal fit gcols-${gc} mt">${items.map((x) => `
     <figure class="thumb"><button class="img" data-act="${x.slot === 'rev' ? 'viewRev' : 'view'}" data-slot="${x.slot}" data-owner="${x.c.id}" data-fid="${x.f.id}" data-rid="${x.rid || ''}" aria-label="檢視">
       ${isImg(x.f) ? `<img src="${imgUrl(x.f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
       <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`).join('') || '<div class="panel empty">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>'}</div>`;
@@ -1200,7 +1207,7 @@ function scriptUpdateGuide(reason, retry) {
       <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
         <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
           <ol>
-            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v9 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v10 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
             <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
             <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
             <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
@@ -1375,7 +1382,9 @@ function vSettings() {
           <input type="text" name="label" placeholder="名稱" title="例：中信 末五碼 12345（不要填完整帳號）" aria-label="帳戶名稱" style="flex:1">
           <input type="text" name="detail" placeholder="說明" title="例：委託專用" aria-label="帳戶說明" style="flex:1">
           <button class="btn sm" type="submit">新增</button></form>
+        <div class="f">收款方式選項<span class="hint" style="margin:0">${CLIENT() ? '你會用哪些方式付錢給繪師' : '你接受哪些方式收款'}，例：銀行轉帳、LINE Pay、PayPal。點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('payMethods', set.payMethods, '新增方式')}</div>
         <div class="f">款項來源選項<span class="hint" style="margin:0">點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('paySources', set.paySources, '新增來源')}</div>
+        <div class="f">款項項目選項<span class="hint" style="margin:0">記一筆時可以直接點選。小費、修圖費、加購、急件費、修改加價會自動算成「額外加收」，加到總額。</span>${chipEditor('payLabels', set.payLabels, '新增項目')}</div>
       </section>
       <section class="panel col" style="gap:4px">
         <h2 style="margin-bottom:6px">${CLIENT() || WEB() ? '顯示' : '小工具與啟動'}</h2>
@@ -1450,6 +1459,7 @@ function vAbout() {
 function vMore() {
   return `<h1>更多</h1>
   <div class="more-list mt">
+    <a href="#/friends">同好名冊</a>
     <a href="#/mycard">我的資料卡（分享給別人）</a>
     <a href="#/gallery">作品圖庫</a>
     <a href="#/sync">Google 表格同步・電腦與手機同步</a>
@@ -1504,7 +1514,7 @@ function formCommission(c, presetClient) {
   const isNew = !c;
   const set = S.db.settings;
   c = c || { title: '', type: '', clientId: presetClient || '', startDate: M.today(), deadline: '', price: '', freeRevisions: set.freeRevisions, spec: '', license: '個人使用', portfolioOk: false, publicNote: '', notes: '', stageId: set.stages[0].id };
-  const clients = S.db.clients.slice().sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant'));
+  const clients = S.db.clients.filter((x) => !isFriend(x) || x.id === c.clientId).sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant'));
   const tpls = CLIENT() ? [] : set.priceTemplates;
   // 委託者帳新增委託：「快速記錄」只填必要的，「完整」才顯示全部欄位
   const canQuick = CLIENT() && isNew;
@@ -1624,17 +1634,25 @@ function formCommission(c, presetClient) {
 const PLATFORMS = ['X', 'Facebook', 'Instagram', 'Threads', 'Bluesky', '噗浪', 'Twitch', 'YouTube', 'Pixiv', 'Discord', '網站', '其他'];
 const CONTACTS = ['Discord', 'LINE', 'Email', 'X 私訊', 'FB 私訊', 'IG 私訊', 'Telegram', '電話', '其他'];
 
-function formClient(cl) {
+// 對方的身分：決定放在哪個名冊
+function groupPick(g) {
+  return `<div class="f full"><span>對方的身分</span><div class="row" style="gap:16px">
+    <label class="chk"><input type="radio" name="group" value="" ${g === 'friend' ? '' : 'checked'}> 委託人（放進委託人名冊）</label>
+    <label class="chk"><input type="radio" name="group" value="friend" ${g === 'friend' ? 'checked' : ''}> 同好（放進同好名冊）</label></div></div>`;
+}
+function formClient(cl, group) {
   const isNew = !cl;
-  cl = cl || { name: '', nickname: '', tags: [], socials: [], contacts: [], replyTime: '', notes: '', queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' };
+  cl = cl || { group: group === 'friend' ? 'friend' : '', name: '', nickname: '', tags: [], socials: [], contacts: [], replyTime: '', notes: '', queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' };
   const pmText = (cl.payMethods || []).map((x) => [x.label, x.detail].filter(Boolean).join('｜')).join('\n');
   const socials = cl.socials.length ? cl.socials : [{ platform: 'X', url: '' }, { platform: 'Facebook', url: '' }];
   const contacts = cl.contacts.length ? cl.contacts : [{ type: 'Discord', value: '', primary: true }];
   const sRow = (s) => `<div class="subrow"><select name="sp">${optListT(PLATFORMS, s.platform)}</select><input type="text" name="su" value="${esc(s.url)}" placeholder="網址或帳號"><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
   const cRow = (x, i) => `<div class="subrow" style="grid-template-columns:140px 1fr 70px 36px"><select name="ct">${optListT(CONTACTS, x.type)}</select><input type="text" name="cv" value="${esc(x.value)}" placeholder="帳號、ID 或信箱">
     <label class="chk sub"><input type="radio" name="cprimary" value="${i}" ${x.primary ? 'checked' : ''}> 主要</label><button type="button" class="btn sm ghost" data-rmrow aria-label="移除">×</button></div>`;
-  openModal(`<h2>${isNew ? '新增委託人' : '編輯委託人'}</h2>
+  const fr = isFriend(cl);
+  openModal(`<h2>${isNew ? (fr ? '新增同好' : '新增委託人') : (fr ? '編輯同好' : '編輯委託人')}</h2>
   <form class="fgrid mt">
+    ${groupPick(cl.group)}
     <label class="f">姓名<input type="text" name="name" value="${esc(cl.name)}"></label>
     <label class="f">暱稱<input type="text" name="nickname" value="${esc(cl.nickname)}"></label>
     <label class="f full">標籤（用逗號分隔）<input type="text" name="tags" value="${esc(cl.tags.join(', '))}" placeholder="例：回頭客, 付款準時, VTuber">
@@ -1677,7 +1695,8 @@ function formClient(cl) {
         tags: String(fd.get('tags') || '').split(/[,，、]/).map((x) => x.trim()).filter(Boolean),
         socials: sp.map((p, i) => ({ platform: p, url: normUrl(p, su[i] || '') })).filter((s) => s.url),
         contacts: ct.map((t, i) => ({ type: t, value: String(cv[i] || '').trim(), primary: i === pri })).filter((x) => x.value),
-        replyTime: fd.get('replyTime') || '', notes: fd.get('notes') || ''
+        replyTime: fd.get('replyTime') || '', notes: fd.get('notes') || '',
+        group: fd.get('group') === 'friend' ? 'friend' : ''
       };
       if (CLIENT()) {
         Object.assign(data, {
@@ -1691,19 +1710,21 @@ function formClient(cl) {
       if (isNew) { target = { id: uid(), refs: [], refItems: [], logs: [], createdAt: M.today() }; S.db.clients.push(target); }
       Object.assign(target, data);
       S.modal = null;
-      await commit(isNew ? '已建立委託人' : '已儲存');
-      if (isNew) go(`#/client/${target.id}`);
+      const moved = !isNew && isFriend(cl) !== (data.group === 'friend');
+      await commit(isNew ? (data.group ? '已建立同好' : '已建立委託人') : moved ? (data.group ? '已移到同好名冊' : '已移到委託人名冊') : '已儲存');
+      if (isNew) go(`#/client/${target.id}`); else if (moved) render();
     }
   });
 }
 
-const PAY_LABELS = ['訂金', '尾款', '全額', '加購', '急件費', '修改加價', '其他'];
-const PAY_METHODS = ['銀行轉帳', 'LINE Pay', '街口支付', 'PayPal', '現金', '超商代碼', '其他'];
+const PAY_LABELS = () => S.db.settings.payLabels || [];
+const PAY_METHODS = () => S.db.settings.payMethods || [];
+const isExtraLabel = (l) => M.EXTRA_LABELS.includes(String(l || '').trim());
 function formPayment(c, p) {
   const isNew = !p;
   const unpaidNow = M.unpaid(c);
   const lastP = c.payments[c.payments.length - 1];
-  p = p || { label: c.payments.length ? '尾款' : '訂金', amount: c.payments.length ? unpaidNow : Math.round((Number(c.price) || 0) / 2), method: lastP ? lastP.method : '銀行轉帳', status: 'paid', date: M.today(), proof: null,
+  p = p || { label: c.payments.length ? '尾款' : '訂金', amount: c.payments.length ? unpaidNow : Math.round((Number(c.price) || 0) / 2), method: lastP ? lastP.method : (PAY_METHODS()[0] || ''), status: 'paid', date: M.today(), proof: null,
     source: lastP ? lastP.source : '', account: lastP ? lastP.account : (S.db.settings.payAccounts[0] || {}).id || '', payer: lastP ? lastP.payer : '', note: '' };
   let proof = p.proof;
   // 委託者帳：繪師的收款方式帶進「付到繪師的哪個帳戶」；也有快速／完整兩種輸入
@@ -1715,9 +1736,13 @@ function formPayment(c, p) {
   openModal(`<h2>${isNew ? '記一筆收款' : '編輯收款'}｜${esc(c.title)}</h2>
   ${canQuick ? `<div class="seg mt" role="group" aria-label="輸入方式"><button type="button" data-entry="quick" aria-pressed="${quick}" class="${quick ? 'on' : ''}">快速記錄</button><button type="button" data-entry="full" aria-pressed="${!quick}" class="${quick ? '' : 'on'}">完整</button></div>` : ''}
   <form class="fgrid mt ${quick ? 'qmode' : ''}">
-    <label class="f" data-q>款項<input type="text" name="label" value="${esc(p.label)}" list="pl-dl"><datalist id="pl-dl">${PAY_LABELS.map((x) => `<option value="${x}">`).join('')}</datalist></label>
+    <label class="f" data-q>款項<input type="text" name="label" value="${esc(p.label)}" list="pl-dl"><datalist id="pl-dl">${PAY_LABELS().map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
     <label class="f" data-q>金額<input type="number" min="0" name="amount" value="${esc(p.amount)}" required></label>
-    <label class="f">付款方式<input type="text" name="method" value="${esc(p.method)}" list="pm-dl"><datalist id="pm-dl">${PAY_METHODS.map((x) => `<option value="${x}">`).join('')}</datalist></label>
+    <div class="f full payquick" data-q>${PAY_LABELS().map((x) => `<button type="button" class="tchip sm" data-plpick="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <label class="chk full" data-q><input type="checkbox" name="extra" ${p.extra ? 'checked' : ''}> 額外加收（小費、修圖費等）：金額加到總額，不從報價裡扣</label>
+    ${isNew ? `<div class="f full" data-q><div class="col" style="gap:6px" data-xrows></div><button type="button" class="btn sm" data-addx style="align-self:flex-start">＋ 同時再加一筆（小費、修圖費…）</button></div>` : ''}
+    <label class="f">${CLIENT() ? '給款方式' : '收款方式'}<input type="text" name="method" value="${esc(p.method)}" list="pm-dl"><datalist id="pm-dl">${PAY_METHODS().map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <span class="payquick">${PAY_METHODS().map((x) => `<button type="button" class="tchip sm" data-pmpick="${esc(x)}">${esc(x)}</button>`).join('')}</span></label>
     <label class="f" data-q>日期<input type="date" name="date" value="${esc(p.date)}"></label>
     <label class="f" data-q>狀態<select name="status"><option value="paid"${p.status === 'paid' ? ' selected' : ''}>已收</option><option value="pending"${p.status !== 'paid' ? ' selected' : ''}>未收（預計收款）</option></select></label>
     <label class="f">款項來源<input type="text" name="source" value="${esc(p.source)}" list="ps-dl" placeholder="例：委託人本人、代付、Skeb"><datalist id="ps-dl">${S.db.settings.paySources.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
@@ -1736,6 +1761,19 @@ function formPayment(c, p) {
         root.querySelectorAll('[data-entry]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
         S.db.settings.entryMode = q ? 'quick' : 'full';
       }));
+      // 款項：點泡泡直接填；小費、修圖費這類自動勾「額外加收」
+      const lab = f.querySelector('[name=label]'), xchk = f.querySelector('[name=extra]');
+      const syncX = () => { if (isExtraLabel(lab.value)) xchk.checked = true; };
+      lab.addEventListener('change', syncX);
+      root.querySelectorAll('[data-pmpick]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); f.querySelector('[name=method]').value = b.dataset.pmpick; }));
+      root.querySelectorAll('[data-plpick]').forEach((b) => b.addEventListener('click', () => { lab.value = b.dataset.plpick; xchk.checked = isExtraLabel(lab.value); }));
+      const addx = root.querySelector('[data-addx]');
+      if (addx) addx.addEventListener('click', () => {
+        const row = document.createElement('div'); row.className = 'row xrow'; row.style.flexWrap = 'nowrap';
+        row.innerHTML = tr(`<input type="text" name="xlabel" list="pl-dl" value="${esc(PAY_LABELS().find(isExtraLabel) || '小費')}" aria-label="款項" style="flex:1"><input type="number" min="0" name="xamount" placeholder="金額" aria-label="金額" style="flex:1"><button type="button" class="btn sm ghost danger" aria-label="移除這筆">×</button>`);
+        row.querySelector('button').addEventListener('click', () => row.remove());
+        root.querySelector('[data-xrows]').appendChild(row); row.querySelector('[name=xamount]').focus();
+      });
       root.querySelector('[data-pickproof]').addEventListener('click', async () => {
         const r = await api.pickFiles('proof', { images: true, single: true });
         if (r[0]) { proof = r[0]; root.querySelector('[data-proofname]').textContent = proof.name; }
@@ -1749,10 +1787,16 @@ function formPayment(c, p) {
     onSubmit: async (fd) => {
       const data = {
         label: fd.get('label') || '款項', amount: Number(fd.get('amount')) || 0, method: fd.get('method') || '', date: fd.get('date') || '', status: fd.get('status'), proof,
-        source: String(fd.get('source') || '').trim(), account: fd.get('account') || '', payer: String(fd.get('payer') || '').trim(), note: fd.get('note') || ''
+        source: String(fd.get('source') || '').trim(), account: fd.get('account') || '', payer: String(fd.get('payer') || '').trim(), note: fd.get('note') || '',
+        extra: fd.get('extra') === 'on'
       };
+      // 同時加的其他款項：共用日期、方式、狀態、來源、帳戶
+      const xl = fd.getAll('xlabel'), xa = fd.getAll('xamount');
+      const more = xl.map((l, i) => ({ label: String(l || '').trim() || '額外', amount: Number(xa[i]) || 0 })).filter((x) => x.amount > 0);
+      for (const st of [['payLabels', [data.label, ...more.map((x) => x.label)]], ['payMethods', [data.method]]]) for (const v of st[1]) { const t = String(v || '').trim(); if (t && t !== '款項' && !S.db.settings[st[0]].includes(t)) S.db.settings[st[0]].push(t); }
       if (data.source && !S.db.settings.paySources.includes(data.source)) S.db.settings.paySources.push(data.source);
       if (isNew) c.payments.push({ id: uid(), ...data }); else Object.assign(p, data);
+      if (isNew) for (const x of more) c.payments.push({ id: uid(), ...data, ...x, proof: null, note: '', extra: true });
       touch(c);
       S.modal = null;
       await commit('已記錄收款');
@@ -1902,22 +1946,23 @@ function vMyCard() {
     <button class="btn" data-act="cardCopy" ${filled ? '' : 'disabled'}>複製名片代碼</button>
     <button class="btn pri" data-act="cardImage" ${filled ? '' : 'disabled'}>${WEB() ? '分享／下載圖片' : '下載圖片'}</button></div></div>
   <p class="hint">做一張${ROLE_NAME()}資料卡傳給對方，${CLIENT() ? '繪師' : '委託人'}一看就知道怎麼聯絡你${CLIENT() ? '' : '、接哪些委託'}。圖片可以貼到社群或私訊；對方如果也用繪師委託帳本，到名冊按「貼上名片代碼」就會直接建立一張資料卡。</p>
-  ${filled ? `<section class="panel mt cardcode"><div class="between"><h2 style="margin:0">我的名片代碼</h2><span class="hint" style="margin:0">${(() => { try { return myCardCode().length; } catch (e) { return 0; } })()} 字</span></div>
-    <div class="row mt" style="flex-wrap:nowrap"><input type="text" readonly value="${esc(PV() ? '••••••' : myCardCode())}" aria-label="我的名片代碼" data-act="selectAll" class="mono" style="flex:1;min-width:0"><button class="btn sm pri" data-act="cardCodeOnly">複製代碼</button></div>
-    <p class="hint" style="margin:6px 0 0">把這串代碼貼給對方，對方在繪師委託帳本按「貼上名片代碼」就能加入。發布的網頁上也會附上這串代碼。</p></section>` : ''}
+  ${filled ? cardCodePanel(p) : ''}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7">資料卡會給別人看，<b>不要放完整銀行帳號、地址或電話</b>。收款方式只寫名稱（例：郵局轉帳、VGen），帳號等成交後再私下給。</div>
   <div class="mt cardprev-wrap">${filled ? (PV() ? '<div class="panel empty">隱私模式中不顯示資料卡預覽</div>' : `<canvas id="cardprev" aria-label="資料卡預覽" role="img"></canvas>`) : '<div class="panel empty">還沒有填寫資料卡。按「開始填寫」，填好就能產生圖片和名片代碼。</div>'}</div>
   ${filled ? ocPanel() : ''}
+  ${filled && CLIENT() ? recsPanel() : ''}
   <section class="panel col mt">
     <h2>收到別人的名片代碼？</h2>
     <p class="hint" style="margin:0">到「委託人名冊」按「貼上名片代碼」，或直接在這裡貼上。</p>
-    <form class="row" data-form="cardImport" style="flex-wrap:nowrap"><input type="text" name="code" placeholder="貼上 ALCARD1- 開頭的代碼" aria-label="貼上名片代碼" style="flex:1"><button class="btn sm" type="submit">加入名冊</button></form>
+    <form class="row" data-form="cardImport" style="flex-wrap:nowrap"><input type="text" name="code" placeholder="貼上 ALCARD 開頭的代碼" aria-label="貼上名片代碼" style="flex:1"><button class="btn sm" type="submit">加入名冊</button></form>
   </section>`;
 }
 function afterRenderCard() {
   const cv = $('#cardprev'); if (!cv) return;
   const p = Card.clean(myProfile(), CLIENT() ? 'client' : 'artist');
   drawCard(cv, p);
+  const had = avMiniOf(myProfile());
+  ensureAvMini().then((d) => { if (d && d !== had && location.hash === '#/mycard') render(); }).catch(() => {});
   Promise.all([loadAvatar(), cardFonts(p)]).then(([img]) => { if (cv.isConnected) drawCard(cv, p, img); });
 }
 // 粉圓體是分段載入的，畫布要先把用得到的字載好才畫得出來
@@ -1928,9 +1973,115 @@ function cardFonts(p) {
     return Promise.race([document.fonts.load('30px "Huninn"', text), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   } catch (e) { return Promise.resolve(); }
 }
+// ───────── 推薦繪師（委託者的資料卡／設定網頁）─────────
+const REC_MAX = 5;
+// 設定裡存 { cid 委託, fid 完稿 }，這裡換成圖檔和繪師；委託或圖刪掉了就略過
+function myRecs(p) {
+  return (Array.isArray(p.recs) ? p.recs : []).map((r) => {
+    const c = r && comm(r.cid); const f = c && c.finals.find((x) => x.id === r.fid); const artist = c && clientOf(c);
+    return f && artist && isImg(f) ? { cid: r.cid, fid: r.fid, note: r.note || '', nsfw: !!r.nsfw, c, f, artist } : null;
+  }).filter(Boolean).slice(0, REC_MAX);
+}
+// 繪師的名片代碼：只帶公開資訊（暱稱、社群、排單與價目網址、接單狀態、頭像），不帶聯繫方式、標籤、備註
+async function artistCardCode(cl) {
+  let avatar = '';
+  if (cl.avatar && cl.avatar.file) { try { avatar = await api.imageData(cl.avatar.file, 64); } catch (e) { avatar = ''; } }
+  try { return Card.encode({ nickname: nickOf(cl), socials: cl.socials, queueUrl: cl.queueUrl, priceUrl: cl.priceUrl, openStatus: cl.openStatus, avatar }, 'artist'); } catch (e) { return ''; }
+}
+function recsPanel() {
+  const list = myRecs(myProfile());
+  return `<section class="panel col mt"><div class="between"><h2 style="margin:0">推薦繪師</h2><button class="btn" data-act="recsEdit">${list.length ? '修改推薦' : '從收稿圖庫選圖'}</button></div>
+    <p class="hint" style="margin:0">從收稿圖庫選最多 ${REC_MAX} 張圖，附上那位繪師的名片代碼，放在設定網頁的最下面，看的人可以一鍵把繪師加進名冊。只會帶繪師的暱稱、社群、排單與價目網址和頭像，不帶你記的聯繫方式、標籤和備註。</p>
+    ${list.length ? `<div class="recmine">${list.map((r) => `<figure${r.nsfw ? ' class="nsfw" data-act="nsfwPeek" title="點一下顯示"' : ''}><div class="rm-img"><img src="${imgUrl(r.f.file)}" alt="">${r.nsfw ? '<span class="nsfw-veil">NSFW<small>點一下顯示</small></span>' : ''}</div><figcaption>${esc(nickOf(r.artist))}${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
+    ${list.length && !OcPage.cleanSets(myProfile().oc).length ? '<p class="hint warnc" style="margin:0">推薦繪師會出現在設定網頁上；先在「編輯資料卡」加入至少一組設定，才能產生網頁。</p>' : ''}
+  </section>`;
+}
+function formRecs() {
+  const items = [];
+  for (const c of S.db.commissions) { const artist = clientOf(c); if (!artist) continue; for (const f of c.finals) if (isImg(f)) items.push({ c, f, artist }); }
+  items.sort((a, b) => (b.f.addedAt || '').localeCompare(a.f.addedAt || ''));
+  S.recsDraft = myRecs(myProfile()).map((r) => ({ cid: r.cid, fid: r.fid, note: r.note, nsfw: r.nsfw }));
+  const grid = () => items.map(({ c, f, artist }) => { const i = S.recsDraft.findIndex((r) => r.fid === f.id); return `<button type="button" class="recpick${i >= 0 ? ' on' : ''}${i >= 0 && S.recsDraft[i].nsfw ? ' nsfw' : ''}" data-rp-c="${c.id}" data-rp-f="${f.id}" aria-pressed="${i >= 0}"><img src="${imgUrl(f.file)}" alt="" loading="lazy">${i >= 0 ? `<span class="rp-k">${i + 1}</span>` : ''}<span class="rp-n">${esc(nickOf(artist))}｜${esc(c.title)}</span></button>`; }).join('');
+  const notes = () => S.recsDraft.map((r, i) => { const it = items.find((x) => x.f.id === r.fid); return it ? `<label class="f">${i + 1}. ${esc(nickOf(it.artist))} 的推薦語（選填）<input type="text" data-rp-note="${r.fid}" maxlength="60" value="${esc(r.note || '')}" placeholder="例：線條乾淨、溝通很順"><span class="chk" style="margin-top:4px"><input type="checkbox" data-rp-nsfw="${r.fid}" ${r.nsfw ? 'checked' : ''}> 這張是 NSFW（網頁上先霧化，點一下才顯示）</span></label>` : ''; }).join('');
+  openModal(`<h2>推薦繪師</h2>
+    <p class="hint" style="margin:4px 0 0">點圖片選擇或取消，最多 ${REC_MAX} 張，順序就是網頁上的順序。</p>
+    <form class="col mt" style="gap:12px">
+      ${items.length ? `<div class="recpicks" data-rp-grid>${grid()}</div>` : '<div class="panel empty">收稿圖庫還沒有圖。在單筆委託的「收到的完稿」放圖，或在繪師資料頁按「匯入圖片」。</div>'}
+      <div class="col" style="gap:8px" data-rp-notes>${notes()}</div>
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
+    </form>`, {
+    wide: true,
+    onOpen: (root) => {
+      root.addEventListener('input', (e) => { const n = e.target.closest('[data-rp-note]'); if (n) { const r = S.recsDraft.find((x) => x.fid === n.dataset.rpNote); if (r) r.note = n.value; } });
+      root.addEventListener('change', (e) => { const n = e.target.closest('[data-rp-nsfw]'); if (!n) return; const r = S.recsDraft.find((x) => x.fid === n.dataset.rpNsfw); if (r) r.nsfw = n.checked; root.querySelector('[data-rp-grid]').innerHTML = tr(grid()); S.modal.dirty = true; });
+      root.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-rp-f]'); if (!b) return;
+        const i = S.recsDraft.findIndex((r) => r.fid === b.dataset.rpF);
+        if (i >= 0) S.recsDraft.splice(i, 1);
+        else if (S.recsDraft.length >= REC_MAX) { toast(`最多推薦 ${REC_MAX} 張`); return; }
+        else S.recsDraft.push({ cid: b.dataset.rpC, fid: b.dataset.rpF, note: '' });
+        root.querySelector('[data-rp-grid]').innerHTML = tr(grid());
+        root.querySelector('[data-rp-notes]').innerHTML = tr(notes());
+        S.modal.dirty = true;
+      });
+    },
+    onSubmit: async () => {
+      S.db.settings.profile = Object.assign({}, S.db.settings.profile, { recs: S.recsDraft.map((r) => ({ cid: r.cid, fid: r.fid, note: String(r.note || '').trim().slice(0, 60), nsfw: !!r.nsfw })) });
+      S.recsDraft = null; S.modal = null;
+      await commit('已更新推薦繪師；記得按「更新網路上的網頁」');
+    }
+  });
+}
+// 名片代碼兩種：長代碼（資料全在代碼裡，離線也能加）、短代碼（只記網頁在哪，對方貼上時從已發布的設定網頁讀資料）
+function shortCardCode(p) { p = p || myProfile(); return p.ocUrl ? Card.shortCode(p.ocUrl, shortOf(p.ocUrl)) : ''; }
+function cardCodePanel(p) {
+  let long = ''; try { long = myCardCode(); } catch (e) { long = ''; }
+  const sc = shortCardCode(p), W = OCW();
+  const row = (val, act, label) => `<div class="row mt" style="flex-wrap:nowrap"><input type="text" readonly value="${esc(PV() ? '••••••' : val)}" aria-label="${label}" data-act="selectAll" class="mono" style="flex:1;min-width:0"><button class="btn sm pri" data-act="${act}">複製</button></div>`;
+  const shortPart = !p.ocUrl
+    ? `<p class="hint" style="margin:6px 0 0">短代碼要先把${W.page}「發布到網路」，對方貼上時會從網頁讀資料。</p>`
+    : `${row(sc, 'cardShortCopy', '我的短代碼')}
+      ${/^ALCARD3-g/.test(sc) ? `<p class="hint" style="margin:6px 0 0">還沒有縮網址，所以短代碼還有 ${sc.length} 字。<button class="btn sm" data-act="cardShortMake">產生更短的代碼（約 15 字）</button></p>` : ''}
+      <p class="hint" style="margin:6px 0 0">對方要連得上網路才能加入；內容是你上次發布的${W.page}裡的資料卡，改了資料卡請按「更新網路上的網頁」。</p>`;
+  return `<section class="panel mt cardcode"><h2 style="margin:0">我的名片代碼</h2>
+    <div class="between mt"><b>短代碼</b><span class="hint" style="margin:0">${sc ? sc.length + ' 字' : ''}</span></div>
+    ${shortPart}
+    <div class="between mt"><b>長代碼</b><span class="hint" style="margin:0">${long.length} 字</span></div>
+    ${row(long, 'cardCodeOnly', '我的名片代碼')}
+    <p class="hint" style="margin:6px 0 0">資料全部在代碼裡，對方不用連網路、你也不用發布網頁就能加入。發布的網頁上也會附上這串代碼。</p>
+    ${p.avatar && p.avatar.file ? `<label class="chk mt"><input type="checkbox" data-act="cardAvT" ${p.cardAv === false ? '' : 'checked'}> 代碼附上頭像（裁切好的小圖，長代碼會多約 1,500 字）</label>` : ''}</section>`;
+}
+// 取得（或產生）縮網址；失敗回傳空字串
+async function ensureShort(long) {
+  const have = shortOf(long); if (have || !long || !api.shorten) return have;
+  try {
+    const r = await api.shorten(long);
+    if (!r || !r.ok || !r.short) return '';
+    const map = Object.assign({}, S.db.settings.shortUrls || {}); map[long] = r.short;
+    const keys = Object.keys(map); keys.slice(0, Math.max(0, keys.length - 10)).forEach((k) => delete map[k]);
+    S.db.settings.shortUrls = map; await commit();
+    return r.short;
+  } catch (e) { return ''; }
+}
 function myCardCode() {
   const p = myProfile();
-  return Card.encode(Object.assign({}, p, { ocCard: ocCardOf(p) }), CLIENT() ? 'client' : 'artist');
+  return Card.encode(Object.assign({}, p, { ocCard: ocCardOf(p), avatar: p.cardAv === false ? '' : avMiniOf(p) }), CLIENT() ? 'client' : 'artist');
+}
+// 名片代碼裡的小頭像：依裁切結果縮成 56px，先存在記憶體
+const avKey = (a) => (a && a.file ? `${a.file}|${JSON.stringify(avCropOf(a))}` : '');
+const avMiniOf = (p) => { const k = avKey(p.avatar); return k && S.avMini && S.avMini.key === k ? S.avMini.data : ''; };
+async function ensureAvMini() {
+  const p = myProfile(), k = avKey(p.avatar);
+  if (!k) return '';
+  if (S.avMini && S.avMini.key === k) return S.avMini.data;
+  const img = await avImage(p.avatar.file, 400); if (!img) return '';
+  const cv = document.createElement('canvas'); cv.width = cv.height = 56;
+  const { sx, sy, side } = avRect(img, avCropOf(p.avatar));
+  cv.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, 56, 56);
+  let d = cv.toDataURL('image/webp', 0.6);
+  if (!/^data:image\/webp/.test(d)) d = cv.toDataURL('image/jpeg', 0.6);
+  S.avMini = { key: k, data: d };
+  return d;
 }
 // 頭像轉成 data: 圖片再畫，匯出圖片時畫布才不會被擋
 async function loadAvatar() {
@@ -2098,9 +2249,11 @@ async function ocEditorClick(root, e) {
 
 // 做網頁用的資料；pub=true 時把圖片上傳到雲端硬碟（設成公開）換成網址
 async function ocBuild(pub, onStep) {
+  await ensureAvMini().catch(() => '');
   const p = myProfile(), sets = OcPage.cleanSets(p.oc);
   const urls = {};
-  const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
+  const recList = CLIENT() ? myRecs(p) : [];
+  const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); recList.forEach((r) => all.push(r.f.file)); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
   // 發布的網頁連同圖片要在 2MB 內（同步腳本的上限），依張數分配每張大小；頭像另外很小
   const budget = Math.max(20000, Math.floor(1700000 / Math.max(1, all.length)));
   let n = 0;
@@ -2127,7 +2280,9 @@ async function ocBuild(pub, onStep) {
       avatar = urls[key] = data;
     }
   }
-  return { data: { nickname: p.nickname, avatar, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
+  const recs = [];
+  for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw });
+  return { data: { recs, nickname: p.nickname, avatar, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
 }
 const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
 // 發布前先問腳本：用的是哪個網址、第幾版、有沒有雲端硬碟權限；有問題就說清楚是哪一種
@@ -2399,10 +2554,43 @@ function formMyCard() {
 }
 
 // 貼上名片代碼 → 加進名冊
-async function importCard(text) {
-  const r = Card.decode(text);
+async function importCard(text, prefGroup) {
+  let r = Card.decode(text);
   if (r.error) { toast(r.error, 4000); return false; }
-  const p = r.profile, { fields, note, ocItems } = Card.toClientFields(p);
+  // 短代碼：到對方發布的設定網頁讀資料卡
+  if (r.ref) {
+    toast('正在從對方的網頁讀取資料卡…', 3000);
+    const x = api.cardResolve ? await api.cardResolve(r.ref) : { error: '這個版本不支援短代碼，請對方改給長代碼' };
+    if (!x || !x.code) { toast((x && x.error) || '讀不到對方的資料卡，請稍後再試，或請對方改給長代碼', 6000); return false; }
+    r = Card.decode(x.code);
+    if (r.error) { toast(r.error, 4000); return false; }
+    if (!r.profile.ocUrl && x.url) r.profile.ocUrl = x.url;
+  }
+  const p = r.profile;
+  // 先選對方的身分（放哪個名冊）和要加的 TAG
+  const mine = CLIENT() ? 'artist' : 'client';
+  const defGroup = prefGroup === 'friend' || prefGroup === '' ? prefGroup : (p.role === mine ? '' : 'friend');
+  const roleName = p.role === 'artist' ? '繪師' : '委託者';
+  openModal(`<h2>加入「${esc(p.nickname)}」</h2>
+    <p class="sub" style="margin:4px 0 0">這是${roleName}的資料卡。</p>
+    <form class="fgrid mt">
+      ${groupPick(defGroup)}
+      <label class="f full">TAG（選填，用逗號分隔）<input type="text" name="tags" placeholder="例：同社團, 合作過, 常一起出場">
+        ${allTags().length ? `<span class="row" style="gap:6px;margin-top:4px">${allTags().slice(0, 12).map(([t]) => `<button type="button" class="tchip sm" data-tagpick="${esc(t)}">#${esc(t)}</button>`).join('')}</span>` : ''}</label>
+      <div class="foot full"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">加入名冊</button></div>
+    </form>`, {
+    onSubmit: async (fd) => {
+      const group = fd.get('group') === 'friend' ? 'friend' : '';
+      const tags = String(fd.get('tags') || '').split(/[,，、]/).map((x) => x.trim().replace(/^#+/, '').trim()).filter(Boolean);
+      await importCardAs(p, group, tags);
+      return false;
+    }
+  });
+  return true;
+}
+async function importCardAs(p, group, addTags) {
+  closeModal(true);
+  const { fields, note, ocItems, avatar } = Card.toClientFields(p);
   const same = S.db.clients.find((cl) => (cl.nickname || cl.name) === p.nickname);
   const apply = async (target, isNew) => {
     if (isNew) { target = Object.assign({ id: uid(), name: '', tags: [], refs: [], refItems: [], logs: [], notes: '', createdAt: M.today(), queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' }, fields); S.db.clients.push(target); }
@@ -2410,6 +2598,9 @@ async function importCard(text) {
       // 更新：對方給的欄位蓋過去，自己的標籤、備註、紀錄保留
       for (const [k, v] of Object.entries(fields)) { if (k === 'name') continue; if (k === 'tags') { target.tags = [...new Set([...(target.tags || []), ...v])]; continue; } if (Array.isArray(v) ? v.length : v) target[k] = v; }
     }
+    target.group = group === 'friend' ? 'friend' : '';
+    if (avatar && api.importDataUrl) { const ref = await api.importDataUrl(avatar, `${p.nickname}-頭像`, 'refs'); if (ref) { if (target.avatar && target.avatar.file) api.trashFile(target.avatar.file); target.avatar = ref; } }
+    if (addTags && addTags.length) target.tags = [...new Set([...(target.tags || []), ...addTags])];
     if (note) target.logs.push({ id: uid(), date: M.today(), channel: '名片代碼', text: note });
     // 對方的設定：文字變成參考資料；設定圖下載到自己的資料夾，下載不了就存成網址
     if (ocItems && ocItems.length) {
@@ -2433,7 +2624,8 @@ async function importCard(text) {
       }
     }
     S.modal = null;
-    await commit(isNew ? `已加入「${p.nickname}」` : `已更新「${p.nickname}」的資料卡`);
+    closeModal(true);
+    await commit(isNew ? `已加入「${p.nickname}」到${target.group ? '同好名冊' : '委託人名冊'}` : `已更新「${p.nickname}」的資料卡`);
     go(`#/client/${target.id}`);
   };
   if (!same) { await apply(null, true); return true; }
@@ -2451,6 +2643,7 @@ async function importCard(text) {
 function openCardLink(text) {
   const d = Card.decode(text);
   if (d.error) { toast(d.error, 4000); return; }
+  if (d.ref) { importCard(text); return; }
   const p = d.profile, want = p.role === 'artist' ? 'client' : 'artist', who = p.role === 'artist' ? '繪師' : '委託者';
   const bookName = want === 'client' ? '委託者帳' : '繪師帳';
   openModal(`<h2>${who}「${esc(p.nickname)}」的名片代碼</h2>
@@ -2463,13 +2656,13 @@ function openCardLink(text) {
     })
   });
 }
-function formCardImport() {
+function formCardImport(group) {
   openModal(`<h2>貼上名片代碼</h2>
   <form class="col mt" style="gap:10px">
     <p class="hint" style="margin:0">對方在「我的資料卡」按「複製名片代碼」後傳給你，整段貼上就好（多貼到其他文字也沒關係）。</p>
-    <textarea name="code" rows="4" placeholder="ALCARD1-……" aria-label="名片代碼" required></textarea>
+    <textarea name="code" rows="4" placeholder="ALCARD2-…… 或 ALCARD3-……" aria-label="名片代碼" required></textarea>
     <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">加入名冊</button></div>
-  </form>`, { onSubmit: async (fd) => { const ok = await importCard(fd.get('code')); return ok ? undefined : false; } });
+  </form>`, { onSubmit: async (fd) => { await importCard(fd.get('code'), group); return false; } });
 }
 
 // ───────── 共享個案頁與雙方同步 ─────────
@@ -2603,33 +2796,31 @@ async function ocQrModal() {
   const p = myProfile(), W = OCW();
   if (!p.ocUrl) { await alertBox(`先把${W.page}發布到網路`, `QR code 是用網頁的公開網址做的。請先按「發布到網路」，發布好之後再按「QR code」。`); return; }
   if (typeof qrcode !== 'function') { toast('這個版本無法產生 QR code', 5000); return; }
-  // 有縮網址就用縮網址（QR code 比較簡單、好掃）；沒有就試著產生一個，失敗就用原本的網址
-  let url = shortOf(p.ocUrl);
-  if (!url && api.shorten) {
-    toast('產生 QR code 中…', 2000);
-    try {
-      const r = await api.shorten(p.ocUrl);
-      if (r && r.ok && r.short) {
-        url = r.short;
-        const map = Object.assign({}, S.db.settings.shortUrls || {}); map[p.ocUrl] = r.short;
-        const keys = Object.keys(map); keys.slice(0, Math.max(0, keys.length - 10)).forEach((k) => delete map[k]);
-        S.db.settings.shortUrls = map; await commit();
-      }
-    } catch (e) { /* 用原本的網址 */ }
-  }
-  url = url || p.ocUrl;
+  // 兩種：縮網址（格子少、好掃，但靠 is.gd／tinyurl 轉址）、原始網址（不經第三方，只要腳本部署還在就有效，適合印刷）
+  toast('產生 QR code 中…', 2000);
+  const short = await ensureShort(p.ocUrl);
   const caption = `${p.nickname || '我'}${W.of}`;
-  const cv = qrCanvas(url, caption);
-  const png = cv.toDataURL('image/png');
+  let mode = short && myProfile().qrMode !== 'long' ? 'short' : 'long';
+  const pngOf = () => qrCanvas(mode === 'short' ? short : p.ocUrl, caption).toDataURL('image/png');
+  const urlOf = () => (mode === 'short' ? short : p.ocUrl);
+  const body = () => `<div class="qrout"><img src="${pngOf()}" alt="QR code"></div>
+    <p class="hint" style="text-align:center;margin:6px 0 0;word-break:break-all">掃描後會打開：<span class="mono">${esc(urlOf())}</span></p>`;
   openModal(`<h2>${W.page}的 QR code</h2>
-    <div class="qrout"><img src="${png}" alt="QR code"></div>
-    <p class="hint" style="text-align:center;margin:6px 0 0">掃描後會打開：<span class="mono">${esc(url)}</span></p>
-    <p class="hint" style="margin:6px 0 0">可以放進簡介、名片或攤位海報。改了${W.set}只要按「更新網路上的網頁」，QR code 不用重做。</p>
+    ${short ? `<div class="seg mt" role="group" aria-label="QR code 網址"><button type="button" data-qrm="short" aria-pressed="${mode === 'short'}" class="${mode === 'short' ? 'on' : ''}">縮網址（好掃）</button><button type="button" data-qrm="long" aria-pressed="${mode === 'long'}" class="${mode === 'long' ? 'on' : ''}">原始網址（適合印刷）</button></div>` : ''}
+    <div data-qrbody>${body()}</div>
+    <p class="hint" style="margin:6px 0 0">改了${W.set}只要按「更新網路上的網頁」，QR code 不用重做。<b>要印在實體卡片上</b>，建議用「原始網址」：不經過縮網址服務，只要同步腳本的部署還在就一直有效；更新腳本時請用「管理部署作業 › 編輯 › 新版本」，不要按「新增部署作業」，網址才不會變。</p>
     <div class="foot"><button class="btn" data-act="close">關閉</button><button class="btn" data-qrcopy>複製網址</button><button class="btn pri" data-qrsave>下載 QR code 圖片</button></div>`, {
     onOpen: (root) => {
-      root.querySelector('[data-qrcopy]').addEventListener('click', async () => { await api.copyText(url); toast('已複製網址'); });
+      root.addEventListener('click', async (e) => {
+        const m = e.target.closest('[data-qrm]'); if (!m || m.dataset.qrm === mode) return;
+        mode = m.dataset.qrm;
+        root.querySelectorAll('[data-qrm]').forEach((b) => { const on = b.dataset.qrm === mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+        root.querySelector('[data-qrbody]').innerHTML = tr(body());
+        S.db.settings.profile = Object.assign({}, S.db.settings.profile, { qrMode: mode }); await commit();
+      });
+      root.querySelector('[data-qrcopy]').addEventListener('click', async () => { await api.copyText(urlOf()); toast('已複製網址'); });
       root.querySelector('[data-qrsave]').addEventListener('click', async () => {
-        const r = await api.saveImage(`${caption}-QRcode.png`, png);
+        const r = await api.saveImage(`${caption}-QRcode${mode === 'long' ? '-原始網址' : ''}.png`, pngOf());
         if (r && r.ok) toast(r.shared ? '已開啟分享' : '已存好 QR code 圖片');
       });
     }
@@ -2813,7 +3004,9 @@ function formEvent(e, kind, date) {
 // ───────── 泡泡標籤編輯（委託類型、款項來源）─────────
 const CHIP_LISTS = {
   commissionTypes: { rename: (from, to) => S.db.commissions.forEach((c) => { if (c.type === from) { c.type = to; touch(c); } }) },
-  paySources: { rename: (from, to) => S.db.commissions.forEach((c) => { let hit = false; c.payments.forEach((p) => { if (p.source === from) { p.source = to; hit = true; } }); if (hit) touch(c); }) }
+  paySources: { rename: (from, to) => S.db.commissions.forEach((c) => { let hit = false; c.payments.forEach((p) => { if (p.source === from) { p.source = to; hit = true; } }); if (hit) touch(c); }) },
+  payMethods: { rename: (from, to) => S.db.commissions.forEach((c) => { let hit = false; c.payments.forEach((p) => { if (p.method === from) { p.method = to; hit = true; } }); if (hit) touch(c); }) },
+  payLabels: { rename: (from, to) => S.db.commissions.forEach((c) => { let hit = false; c.payments.forEach((p) => { if (p.label === from) { p.label = to; hit = true; } }); if (hit) touch(c); }) }
 };
 function chipEditor(key, list, addLabel) {
   return `<div class="chipedit" data-chipkey="${key}">${list.map((t, i) => `<span class="tchip tagx ce"><button type="button" data-act="ceEdit" data-key="${key}" data-i="${i}" title="點一下改名">${esc(t)}</button><button type="button" class="tdel" data-act="ceDel" data-key="${key}" data-i="${i}" aria-label="刪除">×</button></span>`).join('')}
@@ -2929,13 +3122,19 @@ const A = {
   caseCopy: async (el) => { const c = comm(el.dataset.id); await api.copyText(Cloud.caseLink(scriptUrl(), c.share.key)); toast('已複製共享網址'); },
   caseUnfollow: async (el) => { const c = comm(el.dataset.id); if (!confirm('停止追蹤後，這一單會留在帳本裡，但不會再跟對方同步。確定嗎？')) return; delete c.follow; touch(c); await commit('已停止追蹤'); },
   followCase: () => formFollowCase(),
-  cardPaste: () => formCardImport(),
+  cardPaste: (el) => formCardImport(el && el.dataset.group),
   cardCopy: async () => {
+    await ensureAvMini().catch(() => '');
     const p = myProfile();
     await api.copyText(`${p.nickname} 的${ROLE_NAME()}資料卡（繪師委託帳本名片代碼，貼到 App 就能加入名冊）\n${myCardCode()}`);
     toast('已複製名片代碼，貼給對方就好');
   },
-  cardCodeOnly: async () => { await api.copyText(myCardCode()); toast('已複製名片代碼'); },
+  recsEdit: () => formRecs(),
+  nsfwPeek: (el) => { el.classList.remove('nsfw'); el.removeAttribute('data-act'); el.removeAttribute('title'); const v = el.querySelector('.nsfw-veil'); if (v) v.remove(); },
+  cardAvT: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { cardAv: !!el.checked }); await commit(); },
+  cardShortCopy: async () => { const p = myProfile(); if (!shortOf(p.ocUrl)) await ensureShort(p.ocUrl); const c = shortCardCode(); if (!c) return; await api.copyText(c); toast(`已複製短代碼（${c.length} 字）`); },
+  cardShortMake: async (el) => { el.disabled = true; el.textContent = I18N.L('產生中…'); const r = await ensureShort(myProfile().ocUrl); if (!r) { toast('縮網址服務暫時連不上，請稍後再試', 5000); el.disabled = false; el.textContent = I18N.L('產生更短的代碼（約 15 字）'); } else render(); },
+  cardCodeOnly: async () => { await ensureAvMini().catch(() => ''); await api.copyText(myCardCode()); toast('已複製名片代碼'); },
   selectAll: (el) => { try { el.select(); } catch (e) {} },
   cardImage: async () => {
     const cv = document.createElement('canvas'); const cp = Card.clean(myProfile(), CLIENT() ? 'client' : 'artist');
@@ -2958,7 +3157,7 @@ const A = {
   ctag: (el) => { S.view.ctag = S.view.ctag === el.dataset.tag ? '' : el.dataset.tag; render(); },
   ctagGo: (el) => { S.view.ctag = el.dataset.tag; S.view.q = ''; go('#/clients'); },
   tagDel: async (el) => { const cl = client(el.dataset.id); if (!cl) return; cl.tags = cl.tags.filter((t) => t !== el.dataset.tag); await commit('已移除標籤'); },
-  newClient: () => formClient(),
+  newClient: (el) => formClient(null, el && el.dataset.group),
   editClient: (el) => formClient(client(el.dataset.id)),
   mode: (el) => { S.view.mode = el.dataset.v; render(); },
   calMonth: (el) => { S.view.calMonth = el.dataset.v || null; render(); },

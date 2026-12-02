@@ -58,7 +58,7 @@ function internalSheet(db, now) {
         c.code, cl.name || '', cl.nickname || '', c.title, c.type,
         c.closed ? '結案' : M.stageOf(db, c).name,
         c.startDate, c.deadline, left === null ? '' : left,
-        Number(c.price) || 0, M.paidTotal(c), M.unpaid(c),
+        M.totalDue(c), M.paidTotal(c), M.unpaid(c),
         `${M.countedRevisions(c)} / ${c.freeRevisions}`,
         c.sourceFiles.length ? `有（${c.sourceFiles.length}）` : '無',
         c.license || ''
@@ -93,10 +93,11 @@ function clientSheet(db, now) {
       cl.socials.map((s) => `${s.platform} ${s.url}`).join('\n'),
       primary ? `${primary.type}：${primary.value}` : '',
       cl.tags.join('、'), cs.length,
-      cs.reduce((a, c) => a + (Number(c.price) || 0), 0)
+      cs.reduce((a, c) => a + M.totalDue(c), 0),
+      cl.group === 'friend' ? '同好' : '委託人'
     ];
   });
-  return { name: '委託人名冊', header: ['姓名', '暱稱', '社群', '主要聯繫', '標籤', '委託件數', '累計金額'], rows, updated: stamp(now) };
+  return { name: '委託人名冊', header: ['姓名', '暱稱', '社群', '主要聯繫', '標籤', '委託件數', '累計金額', '名冊'], rows, updated: stamp(now) };
 }
 
 function stamp(now) {

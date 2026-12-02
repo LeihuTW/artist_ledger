@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.6.5';
+const VERSION = '1.7.0';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -419,6 +419,36 @@ window.api = {
       if (!res.ok || !/^image\//.test(blob.type) || blob.size > 25e6) return null;
       return await importOne(new File([blob], `${name || '設定圖'}.${blob.type.split('/')[1] || 'jpg'}`, { type: blob.type }), 'refs');
     } catch (e) { return null; }
+  },
+  importDataUrl: async (dataUrl, name, kind) => {
+    const mm = String(dataUrl || '').match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/); if (!mm) return null;
+    const blob = new Blob([Uint8Array.from(atob(mm[2]), (c) => c.charCodeAt(0))], { type: mm[1] });
+    return importOne(new File([blob], `${name || '頭像'}.${mm[1].split('/')[1].replace('jpeg', 'jpg')}`, { type: mm[1] }), kind || 'refs');
+  },
+  // 短代碼：縮網址 → 設定網頁網址 → 網頁裡的名片代碼
+  cardResolve: async (ref) => {
+    ref = ref || {};
+    let url = typeof ref.url === 'string' && Card.GAS_RE.test(ref.url) ? ref.url : '';
+    const short = String(ref.short || '');
+    if (!url && /^https:\/\/(is\.gd\/[A-Za-z0-9_]+|tinyurl\.com\/[A-Za-z0-9]+)$/.test(short)) {
+      if (short.startsWith('https://is.gd/')) {
+        try { const r = await fetch('https://is.gd/forward.php?format=json&shorturl=' + encodeURIComponent(short.slice(14))); const j = await r.json(); if (j && Card.GAS_RE.test(j.url || '')) url = j.url; } catch (e) { /* 改用自己的同步腳本 */ }
+      }
+      if (!url) {
+        // 瀏覽器不能直接讀縮網址指向哪裡，請自己的同步腳本（v10 以上）幫忙查
+        const conf = cloudConf(), u = conf.url || ((cur().settings || {}).sync || {}).url;
+        if (!u) return { error: '手機網頁版要先設定同步，才能讀短代碼；或請對方改給長代碼' };
+        try { const j = await postScript(u, { token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'expand', url: short }); if (j && Card.GAS_RE.test(j.long || '')) url = j.long; } catch (e) { /* 失敗 */ }
+        if (!url) return { error: '讀不到短代碼指向的網頁。請把同步腳本更新到 v10，或請對方改給長代碼' };
+      }
+    }
+    if (!url) return { error: '短代碼不完整，請對方重新複製一次' };
+    try {
+      const res = await fetch(OcPage.rawUrl(url)); const j = res.ok ? await res.json() : null;
+      if (!j || !j.ok || typeof j.html !== 'string') return { error: (j && j.error) || '對方的網頁暫時讀不到，請稍後再試' };
+      const code = Card.fromPage(j.html);
+      return code ? { code, url } : { error: '對方的網頁上沒有名片代碼，請對方重新發布網頁，或改給長代碼' };
+    } catch (e) { return { error: '連不上對方的網頁，請確認網路後再試' }; }
   },
   ocFetchPageImages: async (url) => {
     const raw = window.OcPage && OcPage.rawUrl(url); if (!raw) return [];

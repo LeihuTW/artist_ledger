@@ -414,3 +414,26 @@ body.privacy .avcrop{filter:blur(14px)}
 .rec .reclink:hover{text-decoration:underline}
 
 .qrout{display:flex;justify-content:center}.qrout img{width:min(300px,100%);height:auto;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+
+/* 作品圖庫／完成作品：顯示完整圖，不裁切 */
+.thumbs.fit .img{background:var(--soft)}.thumbs.fit .img img{object-fit:contain}
+.av.avimg{padding:0;overflow:hidden;background:none}.av.avimg img{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}
+/* 推薦繪師 */
+.recmine{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:12px}
+.recmine figure{margin:0}.recmine img{width:100%;aspect-ratio:1/1;object-fit:contain;background:var(--soft);border-radius:10px;display:block}
+.recmine figcaption{font-size:13px;margin-top:4px;font-weight:600}
+.recpicks{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;max-height:52vh;overflow:auto;padding:2px}
+.recpick{position:relative;border:2px solid transparent;border-radius:12px;padding:0;background:var(--soft);cursor:pointer;overflow:hidden;display:flex;flex-direction:column;text-align:left;color:var(--ink)}
+.recpick img{width:100%;aspect-ratio:1/1;object-fit:contain;display:block}
+.recpick.on{border-color:var(--pri)}
+.recpick .rp-n{font-size:11px;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--panel)}
+.recpick .rp-k{position:absolute;top:6px;left:6px;width:24px;height:24px;border-radius:50%;background:var(--pri);color:#fff;font-weight:700;font-size:13px;display:grid;place-items:center}
+/* 推薦繪師：NSFW 圖先霧化，點一下才顯示 */
+.recmine .rm-img{position:relative;overflow:hidden;border-radius:10px}
+.recmine figure.nsfw{cursor:pointer}
+.recmine figure.nsfw img,.recpick.nsfw img{filter:blur(18px);transform:scale(1.12)}
+.nsfw-veil{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:rgba(0,0,0,.3);color:#fff;font-weight:700;letter-spacing:.06em;font-size:15px}
+.nsfw-veil small{font-size:11px;font-weight:500;letter-spacing:0}
+/* 收款：款項快速選、額外加收 */
+.payquick,.f.payquick{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;align-items:center}.payquick .tchip{width:auto}
+.tag.xtag{background:var(--soft);color:var(--pri-d);font-size:11px;padding:1px 6px}

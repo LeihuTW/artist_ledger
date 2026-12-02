@@ -84,7 +84,7 @@ function casePayload(db, c, ownerName) {
   };
   if (sh.showPay) {
     const paid = (c.payments || []).filter((p) => p.status === 'paid').reduce((a, p) => a + (Number(p.amount) || 0), 0);
-    out.pay = { currency: cstr(db.settings.currency, 10), price: Number(c.price) || 0, paid };
+    out.pay = { currency: cstr(db.settings.currency, 10), price: (Number(c.price) || 0) + (c.payments || []).filter((p) => p.extra).reduce((a, p) => a + (Number(p.amount) || 0), 0), paid };
   }
   return out;
 }

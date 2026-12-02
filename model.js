@@ -14,6 +14,12 @@ const DEFAULT_STAGES = [
 ];
 const DEFAULT_TYPES = ['頭像', '半身立繪', '全身立繪', '設定圖', 'VTuber 立繪拆件', 'Q版表符', '插圖', '商業案', '其它委託'];
 const NEW_TYPES_V11 = ['設定圖', '其它委託'];
+// 收款方式（繪師）／給款方式（委託者）、款項項目：設定裡可以自己增減
+const DEFAULT_PAY_METHODS = ['銀行轉帳', 'LINE Pay', '街口支付', 'PayPal', '現金', '超商代碼'];
+const CLIENT_PAY_METHODS = ['銀行轉帳', 'LINE Pay', '街口支付', '信用卡', 'PayPal', '超商代碼'];
+const DEFAULT_PAY_LABELS = ['訂金', '尾款', '全額', '小費', '修圖費', '加購', '急件費'];
+// 這些項目預設是「額外加收」：金額加到總額，不是從報價裡扣
+const EXTRA_LABELS = ['小費', '修圖費', '加購', '急件費', '修改加價'];
 const DEFAULT_PAY_SOURCES = ['委託人本人', '代付（親友、公司）', 'Skeb', 'VGen', '巴哈姆特', 'Pixiv Request', '其他平台'];
 
 // ───────── 委託者模式（我委託繪師）─────────
@@ -43,12 +49,13 @@ const CLIENT_TERMS = [
   ['新委託人', '新繪師'], ['委託人', '繪師'],
   ['收款紀錄', '付款紀錄'], ['記一筆收款', '記一筆付款'], ['編輯收款', '編輯付款'], ['已記錄收款', '已記錄付款'],
   ['付款人／轉帳後五碼', '付到繪師的哪個帳戶'], ['收款帳戶', '我的付款帳戶'], ['款項來源', '付款平台'],
-  ['尚未收款', '尚未付款'], ['已收款', '已付款'], ['待收款', '待付款'], ['預計收款', '預計付款'], ['收款', '付款'],
+  ['額外加收', '額外加付'], ['收款方式選項', '給款方式選項'], ['尚未收款', '尚未付款'], ['已收款', '已付款'], ['待收款', '待付款'], ['預計收款', '預計付款'], ['收款', '付款'],
   ['已收齊', '已付清'], ['收齊', '付清'], ['收尾款', '付尾款'], ['收訂金', '付訂金'],
   ['已收', '已付'], ['未收', '未付'],
   ['死線行事曆', '交稿行事曆'], ['依死線', '依交稿日'], ['死線提醒', '交稿提醒'], ['死線', '交稿日'],
   ['作品圖庫', '收稿圖庫'], ['完成作品', '收到的完稿'], ['完稿圖', '完稿'],
-  ['已交付', '已收稿'], ['交付', '收稿'], ['接單日', '下單日'], ['未報價', '金額未定'], ['報價金額', '委託金額'], ['報價', '金額']
+  ['已交付', '已收稿'], ['交付', '收稿'], ['接單日', '下單日'], ['未報價', '金額未定'], ['報價金額', '委託金額'], ['報價', '金額'],
+  ['同好', '好友']
 ];
 function swapTerms(text, book) {
   if (book !== 'client' || !text) return text;
@@ -67,6 +74,8 @@ function defaultSettings(book) {
     currency: 'NT$',
     commissionTypes: (cl ? CLIENT_TYPES : DEFAULT_TYPES).slice(),
     paySources: (cl ? CLIENT_PAY_SOURCES : DEFAULT_PAY_SOURCES).slice(),
+    payMethods: (cl ? CLIENT_PAY_METHODS : DEFAULT_PAY_METHODS).slice(),
+    payLabels: DEFAULT_PAY_LABELS.slice(),
     entryMode: 'quick',      // 委託者模式新增委託：quick 快速記錄／full 完整
     payAccounts: [],
     backupFolders: [],
@@ -117,6 +126,8 @@ function normalizeDb(db, bookHint) {
   if (!Array.isArray(s.backupFolders)) s.backupFolders = [];
   if (!Array.isArray(s.commissionTypes)) s.commissionTypes = defaultSettings(book).commissionTypes;
   if (!Array.isArray(s.paySources)) s.paySources = defaultSettings(book).paySources;
+  if (!Array.isArray(s.payMethods)) s.payMethods = defaultSettings(book).payMethods;
+  if (!Array.isArray(s.payLabels)) s.payLabels = defaultSettings(book).payLabels;
   if (!['quick', 'full'].includes(s.entryMode)) s.entryMode = 'quick';
   if (!Array.isArray(s.payAccounts)) s.payAccounts = [];
   if (!Array.isArray(s.priceTemplates)) s.priceTemplates = [];
@@ -157,6 +168,10 @@ function normClient(c) {
     // 委託者模式的繪師資料卡：排單頁、價目表、委託須知、繪師的收款方式、接單狀態
     queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: ''
   }, c, {
+    // 名冊分組：'' 主名冊（委託人／繪師）；'friend' 同好名冊（繪師帳）／好友名冊（委託者帳）
+    group: c.group === 'friend' ? 'friend' : '',
+    // 名片代碼帶來的小頭像（已裁切好的圖檔）
+    avatar: c.avatar && c.avatar.file ? c.avatar : null,
     tags: arr(c.tags), socials: arr(c.socials), contacts: arr(c.contacts), refs: arr(c.refs), refItems: arr(c.refItems), logs: arr(c.logs), payMethods: arr(c.payMethods),
     // 委託記錄（委託者帳）：自己記的委託時間、項目、費用、圖面（原檔保存）
     records: arr(c.records).filter((r) => r && typeof r === 'object').map((r) => Object.assign({ id: '', date: '', title: '', fee: 0, note: '', files: [] }, r, { files: arr(r && r.files) }))
@@ -195,7 +210,7 @@ function normCommission(c, s) {
   }, c, {
     publicMode: ['nick', 'anon', 'hidden'].includes(c.publicMode) ? c.publicMode : 'nick',
     milestones: arr(c.milestones),
-    payments: arr(c.payments).map((p) => Object.assign({ source: '', account: '', payer: '', note: '' }, p)),
+    payments: arr(c.payments).map((p) => Object.assign({ source: '', account: '', payer: '', note: '', extra: false }, p)),
     revisions: arr(c.revisions),
     refs: arr(c.refs), refItems: arr(c.refItems), finals: arr(c.finals), sourceFiles: arr(c.sourceFiles), thread: arr(c.thread)
   });
@@ -241,7 +256,10 @@ function isWorking(db, c) { return !c.closed && !isDelivered(db, c); }
 function paidTotal(c) {
   return c.payments.filter((p) => p.status === 'paid').reduce((a, p) => a + (Number(p.amount) || 0), 0);
 }
-function unpaid(c) { return Math.max(0, (Number(c.price) || 0) - paidTotal(c)); }
+// 額外加收（小費、修圖費…）：不管收了沒，都算進總額
+function extraTotal(c) { return c.payments.filter((p) => p.extra).reduce((a, p) => a + (Number(p.amount) || 0), 0); }
+function totalDue(c) { return (Number(c.price) || 0) + extraTotal(c); }
+function unpaid(c) { return Math.max(0, totalDue(c) - paidTotal(c)); }
 function countedRevisions(c) { return c.revisions.filter((r) => r.counted).length; }
 function progressPct(db, c) {
   const n = db.settings.stages.length;
@@ -407,7 +425,7 @@ function nextCode(db, now) {
 function allFileRefs(db) {
   const set = new Set();
   const add = (f) => { if (f && f.file) set.add(f.file); };
-  for (const cl of db.clients) { cl.refs.forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); }
+  for (const cl of db.clients) { if (cl.avatar) add(cl.avatar); cl.refs.forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); }
   for (const c of db.commissions) {
     c.refs.forEach(add); c.finals.forEach(add); c.sourceFiles.forEach(add);
     c.revisions.forEach((r) => add(r.image));
@@ -486,7 +504,7 @@ function mergeDbs(local, remote) {
 const API = {
   BOOKS, CLIENT_STAGES, CLIENT_TERMS, swapTerms, stampChanges, syncPayload, mergeDbs, DEVICE_SETTINGS,
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
-  stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, countedRevisions, progressPct,
+  stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
   clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Model = API;

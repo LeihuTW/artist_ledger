@@ -38,7 +38,7 @@ const WORDS = {
   client: { title: '的設定', eyebrow: 'CHARACTER SHEETS', kicker: 'CHARACTER FILE', unit: '組設定', item: '設定', noimg: '（沒有設定圖）' },
   artist: { title: '的作品集', eyebrow: 'PORTFOLIO', kicker: 'PORTFOLIO', unit: '個分類', item: '分類', noimg: '（沒有代表作品）' }
 };
-const okCode = (c) => (/^ALCARD1-[A-Za-z0-9_-]{1,20000}$/.test(String(c || '')) ? String(c) : '');
+const okCode = (c) => (/^ALCARD[12]-[A-Za-z0-9_-]{1,20000}$/.test(String(c || '')) ? String(c) : '');
 
 // 名片代碼區塊：電腦先試著打開繪師委託帳本程式，打不開就提供網頁版與下載頁；手機直接開網頁版
 function cardBlock(code, name, webUrl) {
@@ -70,6 +70,8 @@ c.addEventListener('click',function(){
 })();</script>`;
 }
 const PROTO = 'artistledger://';
+const REC_JS = `<script>(function(){document.querySelectorAll('.rc-veil').forEach(function(v){v.addEventListener('click',function(){var b=v.parentNode;b.classList.remove('nsfw');v.remove();});});var m=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);document.querySelectorAll('.rc').forEach(function(a){var o=a.querySelector('.rc-open'),c=a.querySelector('.rc-copy'),f=a.querySelector('.cc-code');if(o&&m){o.href=o.getAttribute('data-web');o.target='_blank';o.rel='noopener';}
+if(c)c.addEventListener('click',function(){var d=function(){c.textContent='已複製 ✓';setTimeout(function(){c.textContent='複製代碼';},2000);};var old=function(){f.focus();f.select();try{if(document.execCommand('copy'))d();}catch(e){}};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(f.value).then(d,old);else old();});});})();</script>`;
 const LITE_JS = `<script>(function(){function f(){var id=location.hash.slice(1),i=id&&document.querySelector('img[data-z="'+id+'"]');if(i&&!i.src){var s=document.querySelector('a.zoom[href="#'+id+'"] img');if(s)i.src=s.src;}}window.addEventListener('hashchange',f);f();})();</script>`;
 
 // 匯出成圖片或 PDF 用：沒有按鈕和程式，代碼整串印出來
@@ -130,12 +132,16 @@ function render(data, style, opts) {
     body = `<header class="hd">${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>${intro}${links}</header>
     <main>${sets.map((s, i) => `<section class="sec"><div class="rule"><span class="no">${n2(s.n)}</span>${s.name ? `<h2>${h(s.name)}</h2>` : ''}<span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid ${s.texts.length ? 'hastx' : 'notx'}">${s.texts.length ? `<aside class="stxt">${texts(s)}</aside>` : ''}${s.img ? `<div class="simg">${zoom(s.img, s.name, 'main')}</div>` : ''}</div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
   }
-  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (opts.static ? STATIC_CSS : '');
+  // 推薦繪師（委託者的設定網頁最下面）：圖、繪師名字、繪師的名片代碼
+  const recs = (Array.isArray(data.recs) ? data.recs : []).slice(0, 5).map((r) => ({ img: okImg(r && r.img), name: str(r && r.name, 40).trim(), code: okCode(r && r.code), note: str(r && r.note, 120).trim(), nsfw: !!(r && r.nsfw) })).filter((r) => r.img && r.name);
+  const web = (okUrl(opts.webUrl) || WEB_APP).replace(/#.*$/, '');
+  const recHtml = !recs.length ? '' : `<section class="recs" aria-label="推薦繪師"><div class="eyebrow">推薦繪師</div><p class="recs-t">${h(data.nickname || '')} 委託過、推薦給你的繪師</p><div class="recgrid">${recs.map((r) => `<article class="rc"><div class="rc-img${r.nsfw ? ' nsfw' : ''}"><img alt="${h(r.name)} 的作品" src="${h(r.img)}">${!r.nsfw ? '' : opts.static ? '<span class="rc-veil">NSFW</span>' : '<button type="button" class="rc-veil">NSFW<small>點一下顯示</small></button>'}</div><div class="rcb"><b class="rc-n">${h(r.name)}</b>${r.note ? `<p class="rc-note">${h(r.note)}</p>` : ''}${!r.code ? '' : opts.static ? `<p class="cc-full">${h(r.code)}</p>` : `<div class="cc-row"><input class="cc-code" readonly value="${h(r.code)}" aria-label="${h(r.name)} 的名片代碼" onclick="this.select()"><button type="button" class="cc-btn rc-copy">複製代碼</button></div><a class="cc-open rc-open" href="${PROTO}card/${h(r.code)}" data-web="${h(web + '#/card/' + r.code)}" target="_top">加入名冊</a>`}</div></article>`).join('')}</div></section>${opts.static ? '' : REC_JS}`;
+  const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (recs.length ? RECS_CSS : '') + (opts.static ? STATIC_CSS : '');
   const code = okCode(opts.card);
   const cc = !code ? '' : opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
   if (opts.static) body = body.replace(/ loading="lazy"/g, '');
-  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
-<body class="s-${style}">${body}${cc}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${code ? `<meta name="alcard" content="${h(code)}">` : ''}${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
+<body class="s-${style}">${body}${cc}${recHtml}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
 }
 
 // 每個樣式的預設配色；使用者選了底色時，文字、卡片、框線顏色依底色深淺自動算
@@ -214,6 +220,16 @@ h2{letter-spacing:-.005em}
 @media (prefers-reduced-motion:no-preference){.hd,.card,.pane,.sec{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
 .card:nth-child(2),.sec:nth-child(2){animation-delay:.06s}.card:nth-child(3),.sec:nth-child(3){animation-delay:.12s}.card:nth-child(n+4){animation-delay:.18s}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}}`;
+const RECS_CSS = `.recs{max-width:1080px;margin:48px auto 0;padding:0 20px;text-align:center}.recs-t{margin:6px 0 18px;font-size:17px;font-weight:700}
+.recgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px;text-align:left}
+.rc{border:1px solid var(--line);background:var(--card);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.rc-img{background:var(--imgbg);display:flex;align-items:center;justify-content:center;aspect-ratio:1/1}.rc-img img{max-width:100%;max-height:100%;object-fit:contain}
+.rcb{padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px}.rc-n{font-size:16px}.rc-note{margin:0;font-size:13px;color:var(--muted)}
+.rc .cc-row{gap:6px}.rc .cc-code{font-size:11px;padding:7px 8px}.rc .cc-btn{font-size:13px;padding:7px 10px}.rc .cc-open{font-size:14px;padding:8px 12px;text-align:center}
+.rc .cc-full{font-size:10px}
+.rc-img{position:relative;overflow:hidden}.rc-img.nsfw img{filter:blur(26px);transform:scale(1.15)}
+.rc-veil{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:0;background:rgba(0,0,0,.28);color:#fff;font-family:inherit;font-size:18px;font-weight:700;line-height:1.2;letter-spacing:.08em;cursor:pointer}
+.rc-veil small{font-size:12px;font-weight:500;letter-spacing:0;opacity:.9}`;
 const GALLERY_CSS = `.grid{max-width:1180px;margin:0 auto;padding:8px 20px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;align-items:start}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;transition:border-color .2s}
 .card:hover{border-color:var(--ac)}
