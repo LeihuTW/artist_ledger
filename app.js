@@ -104,6 +104,8 @@ const imgUrl = (rel) => (api.fileUrl ? api.fileUrl(rel) : 'ledger://f/' + String
 const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 const RISKY = /\.(exe|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|ws|msi|msp|mst|scr|pif|lnk|url|hta|cpl|jar|reg|inf|scf|dll|sys|appx|appxbundle|msix|msixbundle|application|gadget|iso|img|vhd|vhdx|chm)$/i;
 const isImg = (f) => f && IMG_EXT.test(f.file || '');
+// GIF 動圖：縮圖左上角標「GIF」（檔案原封保存，動畫不會被壓掉）
+const gifB = (f) => (f && /\.gif$/i.test(f.file || '') ? '<span class="gifb" aria-hidden="true">GIF</span>' : '');
 const extOf = (f) => ((f && f.name) || '').split('.').pop().slice(0, 6).toUpperCase() || 'FILE';
 const md = (d) => { const p = M.parseDate(d); return p ? `${p.getMonth() + 1}/${p.getDate()}` : ''; };
 const wk = (d) => { const p = M.parseDate(d); return p ? I18N.wk(p.getDay()) : ''; };
@@ -333,7 +335,7 @@ function thumbs(list, slot, owner) {
   return `<div class="thumbs">${list.map((f) => `
     <figure class="thumb">
       <button class="img" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">
-        ${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}
+        ${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">${gifB(f)}` : `<span class="file-ico">${esc(extOf(f))}</span>`}
       </button>
       <figcaption><textarea class="cap" rows="2" data-chg="caption" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" placeholder="加註解…" aria-label="${esc(f.name)} 的註解">${esc(f.caption)}</textarea><span class="fname" title="${esc(f.name)}">${esc(f.name)}</span></figcaption>
       <button class="x" data-act="rmFile" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="移除">×</button>
@@ -350,6 +352,7 @@ const SLOTS = {
   finals: { kind: 'finals', images: true, list: (id) => comm(id).finals },
   source: { kind: 'source', images: false, list: (id) => comm(id).sourceFiles },
   clientRefs: { kind: 'refs', images: true, list: (id) => client(id).refs },
+  clientWorks: { kind: 'refs', images: true, list: (id) => client(id).works || [] },
   recFiles: { kind: 'records', images: true, list: (id) => { const x = recOf(id); return x ? x.r.files : []; } },
   recDraft: { kind: 'records', images: true, list: () => (S.recDraft ? S.recDraft.files : []) },
   qfDraft: { kind: 'finals', images: true, list: () => (S.recDraft ? S.recDraft.files : []) },
@@ -374,6 +377,8 @@ async function addFiles(slot, owner, refs) {
     touch(c);
   } else if (slot === 'clientRefs') {
     client(owner).refs.push(...refs);
+  } else if (slot === 'clientWorks') {
+    const cl = client(owner); cl.works = cl.works || []; cl.works.push(...refs);
   } else {
     const c = comm(owner);
     (slot === 'source' ? c.sourceFiles : c[slot]).push(...refs);
@@ -733,12 +738,13 @@ function vClient(id) {
       </section>
     </div>
     <div class="main" style="padding-top:26px">
+      ${worksPanel(cl)}
       <section class="panel"><h2>設定圖／參考資料</h2>
         <div class="mt">${thumbs(cl.refs, 'clientRefs', cl.id)}</div>
         ${dropZone('clientRefs', cl.id, '＋ 拖曳角色設定圖、配色表、參考姿勢到這裡')}
         ${refItemsBlock('client', cl.id, cl.refItems)}</section>
       ${fr && !finals.length ? '' : `<section class="panel"><div class="between"><h2 style="margin:0">完成作品</h2><button class="btn sm pri" data-act="quickFinal" data-id="${cl.id}" title="快速記錄一筆已結帳、已拿到圖的委託">＋ 匯入圖片</button></div>
-        <div class="thumbs fit mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
+        <div class="thumbs fit mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">${gifB(f)}` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
           <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>`}
       ${CLIENT() || fr ? '' : `<section class="panel"><h2>委託歷史</h2>
         <div class="scroll-x mt"><table class="t" style="min-width:560px"><thead><tr><th>編號</th><th>項目</th><th>金額</th><th>狀態</th><th>死線／交付</th></tr></thead><tbody>
@@ -763,7 +769,7 @@ function fileWhere(f) {
   return String((S.info && S.info.dataDir) || '').replace(/[\\/]+$/, '') + sep + String(f.file).split('/').join(sep);
 }
 function recThumb(f, slot, owner) {
-  return `<button class="recimg" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>`;
+  return `<button class="recimg" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? `<img src="${imgUrl(f.file)}" alt="" loading="lazy">${gifB(f)}` : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>`;
 }
 function recPanel(cl, cs) {
   const items = [
@@ -969,7 +975,7 @@ function vGallery() {
     <div class="seg" role="group" aria-label="一排幾張">${['3', '6', '8'].map((n) => `<button type="button" data-act="gcols" data-v="${n}" aria-pressed="${n === gc}" class="${n === gc ? 'on' : ''}">${n} 欄</button>`).join('')}</div></div></div>
   <div class="thumbs gal fit gcols-${gc} mt">${items.map((x) => `
     <figure class="thumb"><button class="img" data-act="${x.slot === 'rev' ? 'viewRev' : 'view'}" data-slot="${x.slot}" data-owner="${x.c.id}" data-fid="${x.f.id}" data-rid="${x.rid || ''}" aria-label="檢視">
-      ${isImg(x.f) ? `<img src="${imgUrl(x.f.file)}" alt="" loading="lazy">` : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
+      ${isImg(x.f) ? `<img src="${imgUrl(x.f.file)}" alt="" loading="lazy">${gifB(x.f)}` : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
       <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`).join('') || '<div class="panel empty">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>'}</div>`;
 }
 
@@ -1948,7 +1954,7 @@ function vMyCard() {
   <p class="hint">做一張${ROLE_NAME()}資料卡傳給對方，${CLIENT() ? '繪師' : '委託人'}一看就知道怎麼聯絡你${CLIENT() ? '' : '、接哪些委託'}。圖片可以貼到社群或私訊；對方如果也用繪師委託帳本，到名冊按「貼上名片代碼」就會直接建立一張資料卡。</p>
   ${filled ? cardCodePanel(p) : ''}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7">資料卡會給別人看，<b>不要放完整銀行帳號、地址或電話</b>。收款方式只寫名稱（例：郵局轉帳、VGen），帳號等成交後再私下給。</div>
-  <div class="mt cardprev-wrap">${filled ? (PV() ? '<div class="panel empty">隱私模式中不顯示資料卡預覽</div>' : `<canvas id="cardprev" aria-label="資料卡預覽" role="img"></canvas>`) : '<div class="panel empty">還沒有填寫資料卡。按「開始填寫」，填好就能產生圖片和名片代碼。</div>'}</div>
+  <div class="mt cardprev-wrap">${filled ? (PV() ? '<div class="panel empty">隱私模式中不顯示資料卡預覽</div>' : `<div class="cardprev-box"><canvas id="cardprev" aria-label="資料卡預覽" role="img"></canvas></div>`) : '<div class="panel empty">還沒有填寫資料卡。按「開始填寫」，填好就能產生圖片和名片代碼。</div>'}</div>
   ${filled ? ocPanel() : ''}
   ${filled && CLIENT() ? recsPanel() : ''}
   <section class="panel col mt">
@@ -1963,7 +1969,24 @@ function afterRenderCard() {
   drawCard(cv, p);
   const had = avMiniOf(myProfile());
   ensureAvMini().then((d) => { if (d && d !== had && location.hash === '#/mycard') render(); }).catch(() => {});
-  Promise.all([loadAvatar(), cardFonts(p)]).then(([img]) => { if (cv.isConnected) drawCard(cv, p, img); });
+  Promise.all([loadAvatar(), cardFonts(p)]).then(([img]) => { if (cv.isConnected) { drawCard(cv, p, img); cardGifAv(cv); } });
+}
+// 頭像是 GIF：預覽上用原圖蓋在圓框位置，才看得到動畫（下載的圖片仍是靜態）
+function cardGifAv(cv) {
+  const box = cv.parentElement; if (!box) return;
+  box.querySelectorAll('.cardgif').forEach((x) => x.remove());
+  const a = myProfile().avatar;
+  if (!a || !a.file || !/\.gif$/i.test(a.file) || PV()) return;
+  const im = new Image();
+  im.onload = () => {
+    if (!cv.isConnected) return;
+    const { sx, sy, side } = avRect(im, avCropOf(a)), H = cv.height || 1;
+    const d = document.createElement('div'); d.className = 'cardgif';
+    d.style.cssText = `left:${(72 / 1080) * 100}%;top:${(80 / H) * 100}%;width:${(140 / 1080) * 100}%`;
+    im.style.cssText = `width:${(im.naturalWidth / side) * 100}%;left:${-(sx / side) * 100}%;top:${-(sy / side) * 100}%`;
+    d.appendChild(im); box.appendChild(d);
+  };
+  im.src = imgUrl(a.file);
 }
 // 粉圓體是分段載入的，畫布要先把用得到的字載好才畫得出來
 function cardFonts(p) {
@@ -2042,7 +2065,7 @@ function cardCodePanel(p) {
     ? `<p class="hint" style="margin:6px 0 0">短代碼要先把${W.page}「發布到網路」，對方貼上時會從網頁讀資料。</p>`
     : `${row(sc, 'cardShortCopy', '我的短代碼')}
       ${/^ALCARD3-g/.test(sc) ? `<p class="hint" style="margin:6px 0 0">還沒有縮網址，所以短代碼還有 ${sc.length} 字。<button class="btn sm" data-act="cardShortMake">產生更短的代碼（約 15 字）</button></p>` : ''}
-      <p class="hint" style="margin:6px 0 0">對方要連得上網路才能加入；內容是你上次發布的${W.page}裡的資料卡，改了資料卡請按「更新網路上的網頁」。</p>`;
+      <p class="hint" style="margin:6px 0 0">對方要連得上網路才能加入；內容是你發布的${W.page}裡的資料卡和圖片，存好資料卡會自動更新網頁。</p>`;
   return `<section class="panel mt cardcode"><h2 style="margin:0">我的名片代碼</h2>
     <div class="between mt"><b>短代碼</b><span class="hint" style="margin:0">${sc ? sc.length + ' 字' : ''}</span></div>
     ${shortPart}
@@ -2255,36 +2278,52 @@ async function ocBuild(pub, onStep) {
   const recList = CLIENT() ? myRecs(p) : [];
   const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); recList.forEach((r) => all.push(r.f.file)); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
   // 發布的網頁連同圖片要在 2MB 內（同步腳本的上限），依張數分配每張大小；頭像另外很小
-  const budget = Math.max(20000, Math.floor(1700000 / Math.max(1, all.length)));
+  // GIF：放得下就原檔放進網頁（保留動畫），太大的才變成靜態 JPEG
+  const raw = {}, rels = [...new Set(all.filter((x) => x !== 'avatar'))];
   let n = 0;
+  for (const rel of rels) { if (onStep) onStep(++n, all.length); raw[rel] = await api.imageData(rel, 1600); }
+  const isGif = (d) => /^data:image\/gif;/.test(d || '');
+  let avatar = '', avatarCrop = null, avGifKept = 0;
+  const avKey0 = p.avatar && p.avatar.file ? (() => { const c = avCropOf(p.avatar); return `avatar:${p.avatar.file}:${c.z.toFixed(2)}:${c.x.toFixed(3)}:${c.y.toFixed(3)}`; })() : '';
+  if (avKey0) {
+    if (onStep) onStep(++n, all.length);
+    const c = avCropOf(p.avatar);
+    const img = await avImage(p.avatar.file, 1200);
+    const gifData = /\.gif$/i.test(p.avatar.file) && img ? await api.imageData(p.avatar.file, 1200) : '';
+    if (isGif(gifData) && (!pub || gifData.length <= 450000)) {
+      const { sx, sy, side } = avRect(img, c), w = img.naturalWidth || img.width;
+      avatar = gifData; avatarCrop = { w: (w / side) * 100, l: (sx / side) * 100, t: (sy / side) * 100 };
+      if (pub) avGifKept = gifData.length;
+    } else avatar = img ? avCropped(img, c, pub ? 240 : 400) : '';
+    urls[avKey0] = avatar;
+  }
+  const kept = new Set();
+  let keptSum = avGifKept;
+  if (pub) {
+    for (const rel of rels.filter((r) => isGif(raw[r])).sort((a, b) => raw[a].length - raw[b].length)) {
+      if (raw[rel].length > 700000 || keptSum + raw[rel].length > 950000) continue;
+      kept.add(rel); keptSum += raw[rel].length;
+    }
+  }
+  const budget = Math.max(20000, Math.floor((1700000 - keptSum) / Math.max(1, rels.length - kept.size + (avatar && !avGifKept ? 1 : 0))));
   const src = async (rel) => {
     if (urls[rel]) return urls[rel];
-    if (onStep) onStep(++n, all.length);
-    const data = await api.imageData(rel, 1600);
+    const data = raw[rel];
     if (!data) return '';
-    if (!pub) return (urls[rel] = data);
+    if (!pub || kept.has(rel)) return (urls[rel] = data);
     return (urls[rel] = await jpegUnder(data, budget));
   };
   const out = [];
   for (const s of sets) {
     out.push({ name: s.name, img: s.image ? await src(s.image.file) : '', extras: await Promise.all(s.extras.map(async (x) => (x.kind === 'image' ? { kind: 'image', text: x.text, img: await src(x.image.file) } : { kind: 'text', text: x.text }))) });
   }
-  let avatar = '';
-  if (p.avatar && p.avatar.file) {
-    const c = avCropOf(p.avatar), key = `avatar:${p.avatar.file}:${c.z.toFixed(2)}:${c.x.toFixed(3)}:${c.y.toFixed(3)}`;
-    if (urls[key]) avatar = urls[key];
-    else {
-      if (onStep) onStep(++n, all.length);
-      const img = await avImage(p.avatar.file, 1200);
-      const data = img ? avCropped(img, c, pub ? 240 : 400) : '';
-      avatar = urls[key] = data;
-    }
-  }
   const recs = [];
   for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw });
-  return { data: { recs, nickname: p.nickname, avatar, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
+  return { data: { recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out }, urls };
 }
 const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
+// 資料卡或網頁樣式改了：已經發布過的網頁自動更新（沒網路或腳本有問題時只跳提示）
+function ocAutoPublish() { if (A.ocPublish) A.ocPublish(null, true); }
 // 發布前先問腳本：用的是哪個網址、第幾版、有沒有雲端硬碟權限；有問題就說清楚是哪一種
 async function ocCheckScript() {
   let r = await api.ocCall({ action: 'info' });
@@ -2366,7 +2405,7 @@ function ocPanel() {
     <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocQr">QR code</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
     ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
-      <span class="hint">改了${W.set}後按「更新網路上的網頁」。名片代碼會附上${W.set}的文字和網頁網址，圖片請對方到網頁上看。</span></div>`
+      <span class="hint">${CLIENT() ? '存好資料卡後會自動更新網路上的網頁。名片代碼會附上設定的文字和網頁網址，圖片請對方到網頁上看。' : '存好資料卡後會自動更新網路上的網頁。對方用長代碼或短代碼匯入時，都會從這個網頁抓你的作品圖，依分類放進名冊的「作品集」（GIF 也會保留動畫）。'}</span></div>`
       : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`}
   </section>`;
 }
@@ -2395,7 +2434,11 @@ function ocPreviewModal(style) {
       fr.srcdoc = '<p style="font-family:sans-serif;padding:24px;color:#888">載入中…</p>';
       load();
     },
-    onSubmit: async () => { S.db.settings.profile = Object.assign({}, S.db.settings.profile || myProfile(), { ocStyle: S.ocPrevStyle, ocBg: S.ocPrevBg }); S.modal = null; await commit('已套用樣式和底色'); }
+    onSubmit: async () => {
+      const before = myProfile(), changed = before.ocStyle !== S.ocPrevStyle || OcPage.okHex(before.ocBg) !== S.ocPrevBg;
+      S.db.settings.profile = Object.assign({}, S.db.settings.profile || myProfile(), { ocStyle: S.ocPrevStyle, ocBg: S.ocPrevBg }); S.modal = null; await commit('已套用樣式和底色');
+      if (changed && myProfile().ocUrl) ocAutoPublish();
+    }
   });
 }
 
@@ -2546,13 +2589,41 @@ function formMyCard() {
       clean.oc = OcPage.cleanSets(S.ocDraft);
       clean.ocStyle = prev.ocStyle || 'gallery'; clean.ocBg = prev.ocBg || ''; clean.ocUrl = prev.ocUrl || ''; clean.ocPub = prev.ocPub || {};
       clean.avatar = S.avatarDraft;
+      const strip = (o) => JSON.stringify(Object.assign({}, o, { ocPub: null }));
+      const changed = strip(prev) !== strip(clean);
       S.db.settings.profile = clean;
       S.modal = null;
       await commit('已儲存資料卡');
+      // 已經發布過網頁：資料卡有改就自動更新網路上的網頁；還沒發布就提醒怎麼設定
+      if (changed && clean.ocUrl) ocAutoPublish();
+      else if (!clean.ocUrl && !S.db.settings.cardSyncTipOff) setTimeout(cardSyncTip, 60);
     }
   });
 }
 
+// 資料卡存好、但網頁還沒發布：提醒要先完成 Apps Script 網頁應用程式（Google 表格同步），對方才拿得到圖
+function cardSyncTip() {
+  const hasSync = !!scriptUrl(), W = OCW();
+  const st = (n, done, title, body) => `<li class="sstep ${done ? 'done' : ''}"><span class="snum">${done ? '✓' : n}</span><div class="grow"><b>${title}</b>${body ? `<div class="sbody">${body}</div>` : ''}</div></li>`;
+  openModal(`<h2>資料卡存好了！還差一步，對方才拿得到圖片</h2>
+    <p class="hint" style="margin:6px 0 0">名片代碼只放文字，圖片和頭像要放在你自己的<b>${W.page}</b>上，對方貼上長代碼或短代碼時，程式會到這個網頁抓圖。網頁是用你自己的 <b>Apps Script 網頁應用程式</b>（Google 表格同步用的同一個）發布的，所以要先完成同步設定。</p>
+    <ol class="ssteps mt">
+      ${st(1, hasSync, '完成 Google 表格同步（Apps Script 網頁應用程式）', hasSync ? '已經設定好了。' : '到「Google 表格同步」選「① 這是我第一台設定的裝置」，照著做：複製同步腳本 › 開新的 Google 試算表 › 擴充功能 › Apps Script 貼上存檔 › <b>部署 › 新增部署作業 › 網頁應用程式</b>（執行身分「我」、存取「所有人」）› 把 /exec 結尾的網址貼回來。約 5 分鐘。<div class="row mt"><button type="button" class="btn sm pri" data-tipgo="sync">前往設定同步</button></div>')}
+      ${st(2, false, '放上圖片，發布網頁', `在「編輯資料卡」最下面加入圖片（可以放 GIF 動圖），回到「我的資料卡」按「發布到網路」。${hasSync ? '<div class="row mt"><button type="button" class="btn sm pri" data-tipgo="pub">現在發布</button></div>' : ''}`)}
+      ${st(3, false, '之後全自動', '發布過一次後，每次存好資料卡都會自動更新網路上的網頁；把名片代碼傳給對方，對方匯入時就會一起拿到圖。')}
+    </ol>
+    <form><label class="chk mt"><input type="checkbox" name="off"> 不要再提醒</label>
+    <div class="foot"><button class="btn" type="submit">知道了</button></div></form>`, {
+    onOpen: (root) => root.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-tipgo]'); if (!b) return;
+      const off = root.querySelector('[name=off]').checked;
+      closeModal(true);
+      if (off) { S.db.settings.cardSyncTipOff = true; await commit(); }
+      if (b.dataset.tipgo === 'sync') { S.view.syncPath = 'new'; go('#/sync'); } else A.ocPublish();
+    }),
+    onSubmit: async (fd) => { if (fd.get('off')) { S.db.settings.cardSyncTipOff = true; S.modal = null; await commit(); } }
+  });
+}
 // 貼上名片代碼 → 加進名冊
 async function importCard(text, prefGroup) {
   let r = Card.decode(text);
@@ -2602,8 +2673,10 @@ async function importCardAs(p, group, addTags) {
     if (avatar && api.importDataUrl) { const ref = await api.importDataUrl(avatar, `${p.nickname}-頭像`, 'refs'); if (ref) { if (target.avatar && target.avatar.file) api.trashFile(target.avatar.file); target.avatar = ref; } }
     if (addTags && addTags.length) target.tags = [...new Set([...(target.tags || []), ...addTags])];
     if (note) target.logs.push({ id: uid(), date: M.today(), channel: '名片代碼', text: note });
+    // 繪師的作品集：作品圖依分類放進「作品集」（從對方發布的作品集網頁抓圖，長代碼、短代碼都一樣）
+    if (p.role === 'artist' && (p.ocUrl || (p.ocCard || []).length)) await fillWorks(target, p);
     // 對方的設定：文字變成參考資料；設定圖下載到自己的資料夾，下載不了就存成網址
-    if (ocItems && ocItems.length) {
+    else if (ocItems && ocItems.length) {
       toast('正在加入對方的設定…');
       target.refItems = target.refItems || []; target.refs = target.refs || [];
       const have = new Set(target.refItems.map((x) => x.url || x.text));
@@ -2638,6 +2711,40 @@ async function importCardAs(p, group, addTags) {
     }
   });
   return true;
+}
+// 名冊裡繪師的作品集：cl.works（圖檔，set＝分類名稱）、cl.workSets（分類與說明）、cl.worksFrom（來源網頁與抓取日期）
+async function fillWorks(target, p) {
+  const sets = (p.ocCard || []).map((s, i) => ({ name: s.name || `作品 ${i + 1}`, text: (s.extras || []).filter((x) => !x.img && x.text).map((x) => x.text).join('\n') }));
+  toast('正在加入對方的作品集…', 4000);
+  const got = p.ocUrl && api.ocFetchPageImages ? (await api.ocFetchPageImages(p.ocUrl)).filter((g) => g && g.ref) : [];
+  if (got.length) {
+    // 新版網頁的圖片標了第幾組；舊網頁依出現順序，遇到分類名稱就換組
+    let curSet = sets[0] ? sets[0].name : '';
+    const works = got.map((g) => {
+      const byIdx = g.set && sets[g.set - 1] ? sets[g.set - 1].name : '';
+      if (byIdx) curSet = byIdx; else { const hit = sets.find((s) => s.name === g.name); if (hit) curSet = hit.name; }
+      return Object.assign(g.ref, { caption: g.name && g.name !== curSet ? g.name : '', set: curSet });
+    });
+    (target.works || []).forEach((f) => api.trashFile(f.file));
+    target.works = works;
+  } else target.works = target.works || [];
+  target.workSets = sets.length ? sets : (target.workSets || []);
+  target.worksFrom = { url: p.ocUrl || '', at: M.today(), got: got.length };
+  return got.length;
+}
+function worksPanel(cl) {
+  const works = cl.works || [], sets = cl.workSets || [], from = cl.worksFrom || null;
+  if (!works.length && !from && !CLIENT()) return '';
+  const names = sets.map((s) => s.name);
+  const groups = sets.map((s) => ({ name: s.name, text: s.text, list: works.filter((f) => f.set === s.name) }));
+  const other = works.filter((f) => !names.includes(f.set));
+  if (other.length) groups.push({ name: groups.length ? '其他作品' : '', text: '', list: other });
+  const shown = groups.filter((g) => g.list.length || g.text);
+  return `<section class="panel"><div class="between"><h2 style="margin:0">作品集</h2>${from && from.url ? `<div class="row" style="gap:6px"><button class="btn sm" data-act="ext" data-url="${esc(from.url)}">作品集網頁 ↗</button><button class="btn sm" data-act="worksRefresh" data-id="${cl.id}" ${S.worksBusy ? 'disabled' : ''}>${S.worksBusy === cl.id ? '抓取中…' : '重新抓取'}</button></div>` : ''}</div>
+    ${shown.map((g) => `<div class="wset mt">${g.name ? `<h3>${esc(g.name)}</h3>` : ''}${g.text ? `<p class="wtext">${esc(g.text)}</p>` : ''}${thumbs(g.list, 'clientWorks', cl.id)}</div>`).join('')}
+    ${!works.length ? `<p class="hint">${from && from.url && !from.got ? '對方的作品集網頁暫時讀不到圖片（可能還沒發布，或對方的同步腳本要更新），稍後按「重新抓取」再試。' : from && !from.url ? '對方還沒有發布作品集網頁，所以沒有作品圖。請對方在「我的資料卡」發布作品集網頁後，再給你一次名片代碼。' : '匯入繪師的名片代碼時，對方作品集網頁上的作品圖會依分類放在這裡；也可以自己拖曳收藏的作品圖進來。'}</p>` : ''}
+    ${from && from.at ? `<div class="sub">${esc(from.at)} 從對方的作品集網頁取得</div>` : ''}
+    ${CLIENT() ? dropZone('clientWorks', cl.id, '＋ 拖曳這位繪師的作品圖到這裡（GIF 動圖也可以）') : ''}</section>`;
 }
 // 從網頁打開的名片代碼：繪師的資料卡加到委託者帳、委託者的加到繪師帳，需要時先切換帳本
 function openCardLink(text) {
@@ -3085,8 +3192,9 @@ const A = {
   },
   ocQr: () => ocQrModal(),
   ocCopyUrl: async () => { await api.copyText(myProfile().ocUrl || ''); toast('已複製網址'); },
-  ocPublish: async () => {
-    if (S.ocBusy) return;
+  ocPublish: async (el, ev) => {
+    const auto = ev === true;
+    if (S.ocBusy) { if (auto) S.ocAgain = true; return; }
     S.ocBusy = '檢查腳本…'; render();
     try {
       if (!(await ocCheckScript())) { S.ocBusy = ''; render(); return; }
@@ -3103,10 +3211,12 @@ const A = {
       if (!r.page) throw new Error(OC_OLD);
       const url = String(r.base).replace(/\?.*$/, '') + (CLIENT() ? '?oc=1' : '?oc=2');
       S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocUrl: url, ocPub: {} });
-      S.ocBusy = ''; await commit(); toast(`✓ 已發布${OCW().page}`, 5000);
+      S.ocBusy = ''; await commit(); toast(auto ? `✓ 已自動更新網路上的${OCW().page}` : `✓ 已發布${OCW().page}`, 5000);
+      if (S.ocAgain) { S.ocAgain = false; A.ocPublish(null, true); }
     } catch (e) {
-      S.ocBusy = ''; render();
-      if (e.message === OC_OLD || /setupDriveBackup/.test(e.message)) scriptUpdateGuide(OC_OLD, 'oc');
+      S.ocBusy = ''; S.ocAgain = false; render();
+      if (auto && !Sheets.needsScriptUpdate(e.message) && e.message !== OC_OLD) toast(`${I18N.L('網路上的網頁沒有自動更新')}：${e.message}。${I18N.L('可以到「我的資料卡」按「更新網路上的網頁」再試一次')}`, 8000);
+      else if (e.message === OC_OLD || /setupDriveBackup/.test(e.message)) scriptUpdateGuide(OC_OLD, 'oc');
       else if (Sheets.needsScriptUpdate(e.message)) scriptUpdateGuide(Sheets.explainSyncError(e.message).cause, 'oc');
       else await alertBox('沒有發布成功', e.message);
     }
@@ -3222,12 +3332,26 @@ const A = {
     S.db.commissions = S.db.commissions.filter((x) => x.id !== c.id);
     await commit('已刪除'); go('#/overview');
   },
+  worksRefresh: async (el) => {
+    const cl = client(el.dataset.id); if (!cl || !cl.worksFrom || !cl.worksFrom.url || S.worksBusy) return;
+    S.worksBusy = cl.id; render();
+    try {
+      // 先讀對方網頁上的名片代碼（拿到最新的分類），讀不到就只抓圖
+      let p = { ocUrl: cl.worksFrom.url, ocCard: [] };
+      const x = api.cardResolve ? await api.cardResolve({ url: cl.worksFrom.url }) : null;
+      const d = x && x.code ? Card.decode(x.code) : null;
+      if (d && d.profile) p = Object.assign(d.profile, { ocUrl: d.profile.ocUrl || cl.worksFrom.url });
+      if (!p.ocCard.length) p.ocCard = (cl.workSets || []).map((s) => ({ name: s.name, extras: s.text ? [{ text: s.text }] : [] }));
+      const n = await fillWorks(cl, p);
+      S.worksBusy = ''; await commit(n ? `已更新作品集，共 ${n} 張` : '對方的作品集網頁暫時讀不到圖片');
+    } catch (e) { S.worksBusy = ''; render(); toast('抓取失敗：' + e.message, 5000); }
+  },
   delClient: async (el) => {
     const cl = client(el.dataset.id);
     const n = S.db.commissions.filter((c) => c.clientId === cl.id).length;
     if (n) { toast(`這位委託人還有 ${n} 筆委託，請先刪除或改到其他委託人`); return; }
     if (!(await confirmBox(`刪除委託人「${nickOf(cl)}」？`, '設定圖會移到資料夾裡的 _removed。', '刪除'))) return;
-    for (const f of cl.refs) await api.trashFile(f.file);
+    for (const f of [...cl.refs, ...(cl.works || [])]) await api.trashFile(f.file);
     S.db.clients = S.db.clients.filter((x) => x.id !== cl.id);
     await commit('已刪除'); go('#/clients');
   },
@@ -3260,12 +3384,12 @@ const A = {
   rmFile: async (el) => {
     const { slot, owner, fid } = el.dataset;
     if (!(await confirmBox('移除這個檔案？', '檔案會移到資料夾裡的 _removed，不會立刻消失。', '移除'))) return;
-    const holder = slot === 'clientRefs' ? client(owner) : comm(owner);
-    const key = { refs: 'refs', clientRefs: 'refs', finals: 'finals', source: 'sourceFiles' }[slot];
+    const holder = /^client/.test(slot) ? client(owner) : comm(owner);
+    const key = { refs: 'refs', clientRefs: 'refs', clientWorks: 'works', finals: 'finals', source: 'sourceFiles' }[slot];
     const f = holder[key].find((x) => x.id === fid);
     holder[key] = holder[key].filter((x) => x.id !== fid);
     if (f) await api.trashFile(f.file);
-    if (slot !== 'clientRefs') touch(holder);
+    if (!/^client/.test(slot)) touch(holder);
     await commit('已移除');
   },
   openFile: async (el) => {
@@ -3441,12 +3565,12 @@ const C = {
   updateUrl: async (el) => { S.db.settings.updateUrl = el.value.trim(); await commit('已儲存'); },
   caption: async (el) => {
     const { slot, owner, fid } = el.dataset;
-    const holder = slot === 'clientRefs' ? client(owner) : comm(owner);
-    const key = { refs: 'refs', clientRefs: 'refs', finals: 'finals', source: 'sourceFiles' }[slot];
+    const holder = /^client/.test(slot) ? client(owner) : comm(owner);
+    const key = { refs: 'refs', clientRefs: 'refs', clientWorks: 'works', finals: 'finals', source: 'sourceFiles' }[slot];
     const f = holder && holder[key].find((x) => x.id === fid);
     if (!f) return;
     f.caption = el.value;
-    if (slot !== 'clientRefs') touch(holder);
+    if (!/^client/.test(slot)) touch(holder);
     await commit();
   },
   payAccount: (el) => { S.view.payAccount = el.value; render(); },

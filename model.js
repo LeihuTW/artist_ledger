@@ -173,6 +173,8 @@ function normClient(c) {
     // 名片代碼帶來的小頭像（已裁切好的圖檔）
     avatar: c.avatar && c.avatar.file ? c.avatar : null,
     tags: arr(c.tags), socials: arr(c.socials), contacts: arr(c.contacts), refs: arr(c.refs), refItems: arr(c.refItems), logs: arr(c.logs), payMethods: arr(c.payMethods),
+    // 繪師的作品集（名片代碼匯入或自己收藏）：works 圖檔、workSets 分類與說明
+    works: arr(c.works), workSets: arr(c.workSets),
     // 委託記錄（委託者帳）：自己記的委託時間、項目、費用、圖面（原檔保存）
     records: arr(c.records).filter((r) => r && typeof r === 'object').map((r) => Object.assign({ id: '', date: '', title: '', fee: 0, note: '', files: [] }, r, { files: arr(r && r.files) }))
   });
@@ -425,7 +427,7 @@ function nextCode(db, now) {
 function allFileRefs(db) {
   const set = new Set();
   const add = (f) => { if (f && f.file) set.add(f.file); };
-  for (const cl of db.clients) { if (cl.avatar) add(cl.avatar); cl.refs.forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); }
+  for (const cl of db.clients) { if (cl.avatar) add(cl.avatar); cl.refs.forEach(add); (cl.works || []).forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); }
   for (const c of db.commissions) {
     c.refs.forEach(add); c.finals.forEach(add); c.sourceFiles.forEach(add);
     c.revisions.forEach((r) => add(r.image));

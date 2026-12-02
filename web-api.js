@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -358,6 +358,8 @@ window.api = {
   openPublicPage: async () => { if (window.PublicPage) window.open(URL.createObjectURL(new Blob([window.PublicPage.render(cur())], { type: 'text/html' })), '_blank'); return { ok: true }; },
   imageData: async (rel, maxW) => {
     const rec = await fileGet(rel); if (!rec || !rec.blob) return '';
+    // GIF 原檔送出，才會保留動畫
+    if (/^image\/gif$/i.test(rec.type || rec.blob.type || '') || /\.gif$/i.test(rel)) return rec.blob.size < 8e6 ? 'data:image/gif;base64,' + await blobToB64(rec.blob) : '';
     try {
       const bmp = await createImageBitmap(rec.blob);
       const mw = Math.max(200, Math.min(Number(maxW) || 1600, 2400)), sc = Math.min(1, mw / bmp.width);
@@ -460,7 +462,7 @@ window.api = {
         const mm = im.src.match(/^data:(image\/[a-z]+);base64,(.+)$/); if (!mm) continue;
         const blob = new Blob([Uint8Array.from(atob(mm[2]), (c) => c.charCodeAt(0))], { type: mm[1] });
         if (!blob.size || blob.size > 25e6) continue;
-        out.push({ ref: await importOne(new File([blob], `${im.name || '設定圖'}.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, { type: blob.type }), 'refs'), name: im.name });
+        out.push({ ref: await importOne(new File([blob], `${im.name || '設定圖'}.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, { type: blob.type }), 'refs'), name: im.name, set: im.set || 0 });
       }
       return out;
     } catch (e) { return []; }
