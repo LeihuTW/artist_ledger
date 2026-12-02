@@ -54,11 +54,13 @@ function zoomFactor() {
 }
 function applyZoom() { if (window.api && api.setZoom) api.setZoom(zoomFactor()); }
 applyZoom();
+// 瀑布流欄數跟著視窗寬度變
+window.addEventListener('resize', () => { clearTimeout(S._masT); S._masT = setTimeout(() => { if (!document.querySelector('.thumbs.mas')) return; const k = masN() + '|' + (window.innerWidth <= 760); if (S._masK && S._masK !== k) render(); S._masK = k; }, 250); });
 window.addEventListener('resize', () => { if (zoomPref() !== 'auto') return; clearTimeout(applyZoom._t); applyZoom._t = setTimeout(applyZoom, 150); });
 
 const S = {
   db: null, info: null, pendingDb: null, modal: null, syncRunning: false, backupRunning: false,
-  view: { mode: 'board', q: '', type: '', showClosed: false, sort: 'deadline', calMonth: null, payMonth: '', payStatus: '', payAccount: '', paySource: '', galleryRev: false, cmp: [], ctag: '' }
+  view: { mode: 'board', q: '', type: '', showClosed: false, sort: 'deadline', calMonth: null, payMonth: '', payStatus: '', payAccount: '', paySource: '', galleryRev: false, gq: '', gFrom: '', gTo: '', cmp: [], ctag: '' }
 };
 
 // ───────── 小工具 ─────────
@@ -332,16 +334,25 @@ function payInfo0(c) {
   return `已收 ${Math.round((paid / price) * 100)}%`;
 }
 
-function thumbs(list, slot, owner) {
+// 瀑布流：依序輪流放進幾欄（由左到右、由上到下的順序不變）
+function viewW() { const v = $('#view'); return (v && v.clientWidth) || window.innerWidth; }
+function masN(gc) { return gc ? (window.innerWidth <= 760 ? ({ 3: 2, 6: 3, 8: 4 })[gc] || 3 : Number(gc)) : Math.max(2, Math.min(6, Math.floor((viewW() - 90) / 190))); }
+function masWrap(cells, n, cls) {
+  const cols = Array.from({ length: n }, () => []);
+  cells.forEach((h, i) => cols[i % n].push(h));
+  return `<div class="thumbs mas${cls ? ' ' + cls : ''}">${cols.map((c) => `<div class="mascol">${c.join('')}</div>`).join('')}</div>`;
+}
+function thumbs(list, slot, owner, cls) {
   if (!list.length) return '';
-  return `<div class="thumbs">${list.map((f) => `
+  const cells = list.map((f) => `
     <figure class="thumb">
       <button class="img" data-act="view" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">
         ${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}
       </button>
       <figcaption><textarea class="cap" rows="2" data-chg="caption" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" placeholder="加註解…" aria-label="${esc(f.name)} 的註解">${esc(f.caption)}</textarea><span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>${isImg(f) ? `<button type="button" class="nsfwt${f.nsfw ? ' on' : ''}" data-act="nsfwToggle" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-pressed="${!!f.nsfw}" title="標記成 NSFW（成人向），網頁上會先確認年齡">NSFW</button>` : ''}</figcaption>
       <button class="x" data-act="rmFile" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="移除">×</button>
-    </figure>`).join('')}</div>`;
+    </figure>`);
+  return cls === 'mas' ? masWrap(cells, masN()) : `<div class="thumbs${cls ? ' ' + cls : ''}">${cells.join('')}</div>`;
 }
 function dropZone(slot, owner, text) {
   return `<div class="drop-zone mt" data-drop="${slot}" data-owner="${owner}" data-act="pick" data-slot="${slot}" role="button" tabindex="0">${escT(text)}</div>`;
@@ -725,7 +736,7 @@ function vClient(id) {
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">私人備註（不會出現在公開排單和表格）</h3>
           <div style="white-space:pre-wrap;background:var(--stripe);border:1px solid var(--line2);border-radius:8px;padding:10px;line-height:1.7">${PV() ? '（隱私模式中不顯示）' : esc(cl.notes || '—')}</div></div>
         <div class="row"><button class="btn" data-act="editClient" data-id="${cl.id}">編輯資料</button>${fr ? '' : `<button class="btn pri" data-act="newCommissionFor" data-id="${cl.id}">＋ 為他新增委託</button>`}
-          <span class="grow"></span><button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
+          <span class="grow"></span>${S.db.clients.length > 1 ? `<button class="btn sm ghost" data-act="mergeClient" data-id="${cl.id}" title="把這筆的委託、款項和紀錄搬到另一筆（例如對方後來自己做的資料卡）">搬到另一筆…</button>` : ''}<button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
       </section>
       ${CLIENT() && !fr ? recPanel(cl, cs) : ''}
       <section class="panel">
@@ -965,20 +976,76 @@ function vCalendar() {
 }
 
 // ───────── 作品圖庫 ─────────
+// 圖片排列：mas 保持原比例（瀑布流）／sq 正方形格；排序與遞增遞減（只存在這台裝置）
+function lsGet(k, ok, d) { try { const v = localStorage.getItem(k); return ok.includes(v) ? v : d; } catch (e) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 忽略 */ } }
+const imgLayout = (k) => lsGet(k, ['mas', 'sq'], 'mas');
+function layoutSeg(k) {
+  const v = imgLayout(k);
+  return `<div class="seg segsm" role="group" aria-label="圖片排列">${[['mas', '原比例'], ['sq', '正方形']].map(([x, t]) => `<button type="button" data-act="imgLayout" data-k="${k}" data-v="${x}" aria-pressed="${x === v}" class="${x === v ? 'on' : ''}" title="${x === 'mas' ? '保持原本的長寬比例，整張圖都看得到' : '裁成一樣大小的正方形縮圖，比較整齊'}">${t}</button>`).join('')}</div>`;
+}
+// 圖庫裡一張圖的完成日期：結案日 › 交付日 › 加入圖片的日期 › 開始日期
+function galDate(x) { return x.c.closedAt || x.c.deliveredAt || (x.f.addedAt || '').slice(0, 10) || x.c.startDate || ''; }
+function galText(x) {
+  const cl = clientOf(x.c) || {};
+  return [nickOf(cl), cl.name, (cl.tags || []).join(' '), x.c.code, x.c.title, x.c.type, x.label, x.f.caption, x.f.name].join(' ').toLowerCase();
+}
 function vGallery() {
-  const items = [];
+  const v = S.view;
+  let items = [];
   for (const c of S.db.commissions) {
     for (const f of c.finals) items.push({ f, c, slot: 'finals', label: '完稿' });
-    if (S.view.galleryRev) for (const r of c.revisions) if (r.image) items.push({ f: r.image, c, slot: 'rev', label: r.ver, rid: r.id });
+    if (v.galleryRev) for (const r of c.revisions) if (r.image) items.push({ f: r.image, c, slot: 'rev', label: r.ver, rid: r.id });
   }
-  items.sort((a, b) => (b.f.addedAt || '').localeCompare(a.f.addedAt || ''));
-  const gc = galleryCols();
-  return `<div class="between"><h1>作品圖庫</h1><div class="row"><label class="chk"><input type="checkbox" data-chg="galleryRev" ${S.view.galleryRev ? 'checked' : ''}> 也顯示修改過程圖</label>
-    <div class="seg" role="group" aria-label="一排幾張">${['3', '6', '8'].map((n) => `<button type="button" data-act="gcols" data-v="${n}" aria-pressed="${n === gc}" class="${n === gc ? 'on' : ''}">${n} 欄</button>`).join('')}</div></div></div>
-  <div class="thumbs gal fit gcols-${gc} mt">${items.map((x) => `
+  const total = items.length;
+  items.forEach((x) => { x.d = galDate(x); });
+  const q = (v.gq || '').trim().toLowerCase();
+  if (q) items = items.filter((x) => q.split(/\s+/).every((w) => galText(x).includes(w)));
+  if (v.gFrom) items = items.filter((x) => x.d && x.d >= v.gFrom);
+  if (v.gTo) items = items.filter((x) => x.d && x.d <= v.gTo);
+  const sort = lsGet('al-gsort', ['time', 'client', 'type'], 'time'), asc = lsGet('al-gorder', ['asc', 'desc'], 'desc') === 'asc';
+  const byTime = (a, b) => (b.d || '').localeCompare(a.d || '') || (b.f.addedAt || '').localeCompare(a.f.addedAt || '');
+  const dir = (n) => (asc ? -n : n);
+  // 分組：名冊順序（跟名冊一樣依暱稱排）、委託種類（依設定裡的種類順序）、完成時間（依月份）
+  let groups;
+  if (sort === 'client') {
+    const m = new Map();
+    for (const x of items) { const k = x.c.clientId; if (!m.has(k)) m.set(k, { key: k, name: nickOf(clientOf(x.c)) || '（沒有名冊）', link: clientOf(x.c) ? `#/client/${k}` : '', list: [] }); m.get(k).list.push(x); }
+    groups = [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant') * (asc ? 1 : -1));
+  } else if (sort === 'type') {
+    const order = [...S.db.settings.commissionTypes];
+    const m = new Map();
+    for (const x of items) { const k = x.c.type || ''; if (!m.has(k)) m.set(k, { key: k, name: k || '未分類', list: [] }); m.get(k).list.push(x); }
+    const rank = (k) => { const i = order.indexOf(k); return k ? (i < 0 ? order.length : i) : order.length + 1; };
+    groups = [...m.values()].sort((a, b) => ((rank(a.key) - rank(b.key)) || a.name.localeCompare(b.name, 'zh-Hant')) * (asc ? 1 : -1));
+  } else {
+    const m = new Map();
+    for (const x of items) { const k = (x.d || '').slice(0, 7); if (!m.has(k)) m.set(k, { key: k, name: k ? `${k.slice(0, 4)} 年 ${Number(k.slice(5, 7))} 月` : '沒有日期', list: [] }); m.get(k).list.push(x); }
+    groups = [...m.values()].sort((a, b) => (!a.key ? 1 : !b.key ? -1 : dir(b.key.localeCompare(a.key))));
+  }
+  groups.forEach((g) => g.list.sort((a, b) => (sort === 'time' ? dir(byTime(a, b)) : byTime(a, b))));
+  const gc = galleryCols(), lay = imgLayout('al-glay');
+  const cell = (x) => `
     <figure class="thumb"><button class="img" data-act="${x.slot === 'rev' ? 'viewRev' : 'view'}" data-slot="${x.slot}" data-owner="${x.c.id}" data-fid="${x.f.id}" data-rid="${x.rid || ''}" aria-label="檢視">
       ${isImg(x.f) ? timg(x.f) : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
-      <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`).join('') || '<div class="panel empty">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>'}</div>`;
+      <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}${x.d ? ` · <span class="nowrap">${esc(x.d)}</span>` : ''}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`;
+  const filtered = q || v.gFrom || v.gTo;
+  const sel = (val, t) => `<option value="${val}" ${sort === val ? 'selected' : ''}>${t}</option>`;
+  return `<div class="between"><h1>作品圖庫</h1><div class="row"><label class="chk"><input type="checkbox" data-chg="galleryRev" ${v.galleryRev ? 'checked' : ''}> 也顯示修改過程圖</label>
+    ${layoutSeg('al-glay')}
+    <div class="seg" role="group" aria-label="一排幾張">${['3', '6', '8'].map((n) => `<button type="button" data-act="gcols" data-v="${n}" aria-pressed="${n === gc}" class="${n === gc ? 'on' : ''}">${n} 欄</button>`).join('')}</div></div></div>
+  <div class="row galbar mt">
+    <label class="search"><span aria-hidden="true">🔍</span><input type="search" data-input="gq" value="${esc(v.gq || '')}" placeholder="搜尋委託人、項目、種類、註解" aria-label="搜尋作品"></label>
+    <label class="row galdate">完成日期 <input type="date" data-chg="gFrom" value="${esc(v.gFrom || '')}" aria-label="開始日期"> ～ <input type="date" data-chg="gTo" value="${esc(v.gTo || '')}" aria-label="結束日期"></label>
+    ${filtered ? '<button class="btn sm ghost" data-act="galClear">清除搜尋</button>' : ''}
+    <span class="grow"></span>
+    <select data-chg="gSort" aria-label="排序方式" style="width:auto">${sel('client', '依委託人名冊')}${sel('time', '依完成時間')}${sel('type', '依委託種類')}</select>
+    <button class="btn sm" data-act="gOrder" title="切換遞增／遞減">${asc ? '↑ 遞增' : '↓ 遞減'}</button>
+  </div>
+  ${filtered ? `<div class="sub mt">找到 ${items.length} 張（共 ${total} 張）</div>` : ''}
+  ${groups.map((g) => `<div class="galgrp mt">${groups.length > 1 || sort !== 'time' || g.key ? `<h3 class="galh">${g.link ? `<a href="${g.link}">${esc(g.name)}</a>` : escT(g.name)} <span class="sub">${g.list.length} 張</span></h3>` : ''}
+    ${lay === 'mas' ? masWrap(g.list.map(cell), masN(gc), 'gal') : `<div class="thumbs gal fit gcols-${gc}">${g.list.map(cell).join('')}</div>`}</div>`).join('')
+    || (total ? '<div class="panel empty mt">沒有符合搜尋條件的作品。</div>' : '<div class="panel empty mt">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>')}`;
 }
 
 // ───────── Google 表格同步 ─────────
@@ -2724,6 +2791,57 @@ async function importCardAs(p, group, addTags) {
   });
   return true;
 }
+// 名冊：把一筆的資料搬到另一筆（例：先手動建了 A，後來又用 A 的名片代碼匯入一筆）
+function formMergeClient(id) {
+  const from = client(id); if (!from) return;
+  const others = S.db.clients.filter((x) => x.id !== id).sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant'));
+  const cs = S.db.commissions.filter((c) => c.clientId === id);
+  const paid = cs.reduce((a, c) => a + c.payments.length, 0);
+  const guess = others.find((x) => x.nickname && (x.nickname === from.nickname || x.nickname === from.name)) || others.find((x) => nickOf(x) === nickOf(from));
+  const who = CLIENT() ? '繪師' : '委託人';
+  openModal(`<h2>把「${esc(nickOf(from))}」的資料搬到另一筆</h2>
+    <p class="hint" style="margin:6px 0 0">會搬過去：委託歷史 ${cs.length} 筆（含款項紀錄 ${paid} 筆）、委託記錄 ${(from.records || []).length} 筆、設定圖與作品 ${from.refs.length + (from.works || []).length} 張、聯繫紀錄 ${from.logs.length} 則，還有標籤和私人備註。對方那筆原本的資料不會被蓋掉。</p>
+    <form class="col mt" style="gap:12px">
+      <label class="f">搬到哪一筆${who}<select name="to" required>${others.map((x) => `<option value="${x.id}"${guess && x.id === guess.id ? ' selected' : ''}>${esc(nickOf(x))}${x.name && x.nickname ? `（${esc(x.name)}）` : ''}${isFriend(x) ? '｜同好' : ''}｜委託 ${S.db.commissions.filter((c) => c.clientId === x.id).length} 筆${x.createdAt ? `｜建立 ${esc(x.createdAt)}` : ''}</option>`).join('')}</select></label>
+      <label class="chk"><input type="checkbox" name="fill" checked> 對方那筆空著的欄位（本名、聯繫方式、社群）用這筆的補上</label>
+      <label class="chk"><input type="checkbox" name="del" checked> 搬完刪除「${esc(nickOf(from))}」這筆</label>
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">搬過去</button></div>
+    </form>`, {
+    onSubmit: async (fd) => {
+      const to = client(fd.get('to')); if (!to) return false;
+      mergeClientInto(from, to, { fill: !!fd.get('fill'), del: !!fd.get('del') });
+      S.modal = null;
+      await commit(`已把「${nickOf(from)}」的資料搬到「${nickOf(to)}」`);
+      go(`#/client/${to.id}`);
+    }
+  });
+}
+function mergeClientInto(from, to, opt) {
+  for (const c of S.db.commissions) if (c.clientId === from.id) { c.clientId = to.id; touch(c); }
+  const uniq = (arr, key) => { const seen = new Set(); return arr.filter((x) => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
+  to.records = [...(to.records || []), ...(from.records || [])];
+  to.refs = [...(to.refs || []), ...(from.refs || [])];
+  to.works = [...(to.works || []), ...(from.works || [])];
+  to.refItems = uniq([...(to.refItems || []), ...(from.refItems || [])], (x) => x.url || x.text);
+  to.logs = [...(to.logs || []), ...(from.logs || [])];
+  to.tags = [...new Set([...(to.tags || []), ...(from.tags || [])])];
+  if (from.notes && from.notes !== to.notes) to.notes = [to.notes, from.notes].filter(Boolean).join('\n');
+  // 推薦繪師（委託者帳）指向的委託不變，只是換了繪師
+  if (opt.fill) {
+    if (!to.name && from.name) to.name = from.name;
+    if (!to.nickname && from.nickname) to.nickname = from.nickname;
+    to.contacts = uniq([...(to.contacts || []), ...(from.contacts || []).map((x) => Object.assign({}, x, { primary: false }))], (x) => `${x.type}|${x.value}`);
+    if (to.contacts.length && !to.contacts.some((x) => x.primary)) to.contacts[0].primary = true;
+    to.socials = uniq([...(to.socials || []), ...(from.socials || [])], (x) => x.url);
+    for (const k of ['replyTime', 'queueUrl', 'priceUrl', 'terms', 'openStatus']) if (!to[k] && from[k]) to[k] = from[k];
+    if (!(to.payMethods || []).length && (from.payMethods || []).length) to.payMethods = from.payMethods;
+    if (!to.avatar && from.avatar) { to.avatar = from.avatar; from.avatar = null; }
+  }
+  if (opt.del) {
+    if (from.avatar && from.avatar.file) api.trashFile(from.avatar.file);
+    S.db.clients = S.db.clients.filter((x) => x.id !== from.id);
+  } else { from.records = []; from.refs = []; from.works = []; from.logs = []; }
+}
 // 名冊裡繪師的作品集：cl.works（圖檔，set＝分類名稱）、cl.workSets（分類與說明）、cl.worksFrom（來源網頁與抓取日期）
 async function fillWorks(target, p) {
   const sets = (p.ocCard || []).map((s, i) => ({ name: s.name || `作品 ${i + 1}`, text: (s.extras || []).filter((x) => !x.img && x.text).map((x) => x.text).join('\n') }));
@@ -2752,8 +2870,9 @@ function worksPanel(cl) {
   const other = works.filter((f) => !names.includes(f.set));
   if (other.length) groups.push({ name: groups.length ? '其他作品' : '', text: '', list: other });
   const shown = groups.filter((g) => g.list.length || g.text);
-  return `<section class="panel"><div class="between"><h2 style="margin:0">作品集</h2>${from && from.url ? `<div class="row" style="gap:6px"><button class="btn sm" data-act="ext" data-url="${esc(from.url)}">作品集網頁 ↗</button><button class="btn sm" data-act="worksRefresh" data-id="${cl.id}" ${S.worksBusy ? 'disabled' : ''}>${S.worksBusy === cl.id ? '抓取中…' : '重新抓取'}</button></div>` : ''}</div>
-    ${shown.map((g) => `<div class="wset mt">${g.name ? `<h3>${esc(g.name)}</h3>` : ''}${g.text ? `<p class="wtext">${esc(g.text)}</p>` : ''}${thumbs(g.list, 'clientWorks', cl.id)}</div>`).join('')}
+  const lay = imgLayout('al-wlay');
+  return `<section class="panel"><div class="between"><h2 style="margin:0">作品集</h2><div class="row" style="gap:6px">${works.length ? layoutSeg('al-wlay') : ''}${from && from.url ? `<button class="btn sm" data-act="ext" data-url="${esc(from.url)}">作品集網頁 ↗</button><button class="btn sm" data-act="worksRefresh" data-id="${cl.id}" ${S.worksBusy ? 'disabled' : ''}>${S.worksBusy === cl.id ? '抓取中…' : '重新抓取'}</button>` : ''}</div></div>
+    ${shown.map((g) => `<div class="wset mt">${g.name ? `<h3>${esc(g.name)}</h3>` : ''}${g.text ? `<p class="wtext">${esc(g.text)}</p>` : ''}${thumbs(g.list, 'clientWorks', cl.id, lay === 'mas' ? 'mas' : '')}</div>`).join('')}
     ${!works.length ? `<p class="hint">${from && from.url && !from.got ? '對方的作品集網頁暫時讀不到圖片（可能還沒發布，或對方的同步腳本要更新），稍後按「重新抓取」再試。' : from && !from.url ? '對方還沒有發布作品集網頁，所以沒有作品圖。請對方在「我的資料卡」發布作品集網頁後，再給你一次名片代碼。' : '匯入繪師的名片代碼時，對方作品集網頁上的作品圖會依分類放在這裡；也可以自己拖曳收藏的作品圖進來。'}</p>` : ''}
     ${from && from.at ? `<div class="sub">${esc(from.at)} 從對方的作品集網頁取得</div>` : ''}
     ${CLIENT() ? dropZone('clientWorks', cl.id, '＋ 拖曳這位繪師的作品圖到這裡（GIF 動圖也可以）') : ''}</section>`;
@@ -3275,6 +3394,9 @@ const A = {
   ceEdit: (el) => chipInput(el.closest('.ce'), el.dataset.key, Number(el.dataset.i)),
   ceAdd: (el) => chipInput(el, el.dataset.key, -1),
   ceDel: async (el) => { const list = S.db.settings[el.dataset.key]; const [old] = list.splice(Number(el.dataset.i), 1); await commit(`已刪除「${old}」`); },
+  imgLayout: (el) => { lsSet(el.dataset.k, el.dataset.v); render(); },
+  gOrder: () => { lsSet('al-gorder', lsGet('al-gorder', ['asc', 'desc'], 'desc') === 'asc' ? 'desc' : 'asc'); render(); },
+  galClear: () => { S.view.gq = ''; S.view.gFrom = ''; S.view.gTo = ''; render(); },
   gcols: (el) => { try { localStorage.setItem('al-gcols', el.dataset.v); } catch (e) { /* 忽略 */ } render(); },
   lang: (el) => setLangUi(el.dataset.v),
   theme: (el) => { try { localStorage.setItem('al-theme', el.dataset.v); } catch (e) { /* 忽略 */ } applyTheme(); render(); },
@@ -3366,6 +3488,7 @@ const A = {
       S.worksBusy = ''; await commit(n ? `已更新作品集，共 ${n} 張` : '對方的作品集網頁暫時讀不到圖片');
     } catch (e) { S.worksBusy = ''; render(); toast('抓取失敗：' + e.message, 5000); }
   },
+  mergeClient: (el) => formMergeClient(el.dataset.id),
   delClient: async (el) => {
     const cl = client(el.dataset.id);
     const n = S.db.commissions.filter((c) => c.clientId === cl.id).length;
@@ -3610,6 +3733,9 @@ const C = {
   payMonth: (el) => { S.view.payMonth = el.value; render(); },
   payStatus: (el) => { S.view.payStatus = el.value; render(); },
   galleryRev: (el) => { S.view.galleryRev = el.checked; render(); },
+  gSort: (el) => { lsSet('al-gsort', el.value); render(); },
+  gFrom: (el) => { S.view.gFrom = el.value; render(); },
+  gTo: (el) => { S.view.gTo = el.value; render(); },
   cmpSel: (el) => {
     const id = el.dataset.rid;
     S.view.cmp = el.checked ? [...S.view.cmp.filter((x) => x !== id), id].slice(-2) : S.view.cmp.filter((x) => x !== id);

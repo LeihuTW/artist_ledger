@@ -449,3 +449,16 @@ body.privacy .avcrop{filter:blur(14px)}
 .nsfwt{margin-top:4px;border:1px solid var(--line3);background:var(--panel);color:var(--mute);border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.05em;padding:1px 8px;cursor:pointer;width:max-content}
 .nsfwt.on{background:#B42318;border-color:#B42318;color:#fff}
 .nsfwc{font-size:12.5px;gap:4px}
+
+/* 圖片排列：原比例（瀑布流）／正方形；作品圖庫的排序與搜尋列 */
+.seg.segsm button{height:30px;padding:0 10px;font-size:13px}
+.thumbs.mas{display:flex;gap:12px;align-items:flex-start}
+.mascol{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:14px}
+.thumbs.mas .img{aspect-ratio:auto;height:auto;display:block;background:var(--soft)}
+.thumbs.mas .img img{height:auto;display:block;object-fit:initial}
+.thumbs.mas .img:has(.file-ico){aspect-ratio:1/1;display:flex}
+.nowrap{white-space:nowrap}
+.galbar{flex-wrap:wrap;gap:8px 10px;align-items:center}
+.galdate{gap:6px;font-size:13px;color:var(--ink2);white-space:nowrap}.galdate input{width:auto;height:36px}
+.galh{margin:6px 0 8px;font-size:15px}.galh a{color:inherit}
+@media (max-width:760px){.galdate{flex:1 1 100%}.galdate input{flex:1 1 0;min-width:0}.galbar .grow{display:none}}

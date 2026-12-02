@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -122,6 +122,8 @@ async function runCloud(book) {
   emit('cloud', { book, running: true });
   let result;
   const db = st.dbs[book];
+  const sig = (d) => JSON.stringify(d.commissions) + JSON.stringify(d.clients.map((c) => [c.id, c.name, c.nickname]));
+  const before = sig(db);
   try {
     const call = async (b) => { const j = await postScript(conf.url, Object.assign({ token: conf.token }, b)); if (j.ok === false && j.error) throw new Error(j.error); return j; };
     const cr = await Cloud.syncCases(db, { call: conf.url ? call : null, post: casePost, myName: myName(db) });
@@ -135,6 +137,9 @@ async function runCloud(book) {
   await saveDb(st.dbs[book]);
   if (book === st.config.book) emit('db', JSON.parse(JSON.stringify(st.dbs[book])));
   emit('cloud', { book, running: false, result });
+  // 其他裝置新增或改了委託：拉回來之後也更新 Google 表格與公開排單
+  const nd = st.dbs[book];
+  if (result.ok && !result.casesOnly && before !== sig(nd) && nd.settings.sync.auto && nd.settings.sync.url) scheduleSheets(book, 5000);
   return result;
 }
 let cloudTimer = null;
@@ -145,6 +150,7 @@ function scheduleCloud() {
 }
 async function runCloudAll() { const out = {}; for (const b of M.BOOKS) out[b] = await runCloud(b); return out; }
 ready.then(() => {
+  for (const d of shareSyncUrl()) saveDb(d);
   const on = () => (cloudConf().url || anyCaseWork()) && st.config.cloud.auto;
   setTimeout(() => { if (on()) runCloudAll(); }, 3000);
   setInterval(() => { if (on() && document.visibilityState === 'visible') runCloudAll(); }, 5 * 60 * 1000);
@@ -152,9 +158,22 @@ ready.then(() => {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && on()) runCloud(st.config.book); });
 });
 
-async function runSheets() {
-  const db = cur(), s = db.settings.sync;
+// 繪師帳與委託者帳用同一個 Apps Script：一本設定好同步網址（或貼過連線代碼），另一本還沒設定就跟著用
+function shareSyncUrl() {
+  const c = st.config.cloud || {};
+  const src = Object.values(st.dbs).map((d) => d.settings.sync).find((x) => x.url && x.token) || (c.url && c.token ? { url: c.url, token: c.token } : null);
+  if (!src) return [];
+  const changed = [];
+  for (const d of Object.values(st.dbs)) if (!d.settings.sync.url) { d.settings.sync.url = src.url; d.settings.sync.token = src.token; changed.push(d); }
+  return changed;
+}
+// book：要同步哪一本帳（排程時就決定）
+async function runSheets(bookArg) {
+  const book = bookArg && st.dbs[bookArg] ? bookArg : st.config.book;
+  let db = st.dbs[book];
+  const s = db.settings.sync;
   if (!s.url) return { ok: false, error: '還沒有填 Apps Script 網址' };
+  if (st.cloudRunning[book]) { scheduleSheets(book, 15000); return { ok: false, error: '同步進行中' }; }
   emit('sync', { running: true });
   let result;
   try {
@@ -162,11 +181,13 @@ async function runSheets() {
     if (s.sheets.public && db.book !== 'client' && window.PublicPage) { payload.page = window.PublicPage.render(db); payload.pageTitle = window.I18N.L(`${db.settings.artistName || '繪師'} 的委託排單`).replace(' ’s', '’s'); }
     const j = await postScript(s.url, payload);
     if (!j.ok) throw new Error(j.error || '同步失敗');
+    db = st.dbs[book];
     db.meta.lastSync = new Date().toISOString(); db.meta.lastSyncError = null;
     if (j.url) db.meta.sheetUrl = j.url;
     db.meta.pageVer = j.ver || 1;
     result = { ok: true, sheetUrl: j.url || '' };
   } catch (e) {
+    db = st.dbs[book];
     db.meta.lastSyncError = { at: new Date().toISOString(), message: e.message };
     result = { ok: false, error: e.message };
   }
@@ -174,7 +195,8 @@ async function runSheets() {
   emit('sync', { running: false, result });
   return result;
 }
-let sheetTimer = null;
+const sheetTimers = {};
+function scheduleSheets(book, ms) { clearTimeout(sheetTimers[book]); sheetTimers[book] = setTimeout(() => runSheets(book), ms); }
 
 // ───────── 備份檔（手機）─────────
 const blobToB64 = (blob) => new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
@@ -246,7 +268,8 @@ window.api = {
     st.dbs[prev.book] = next;
     await saveDb(next);
     scheduleCloud();
-    if (next.settings.sync.auto && next.settings.sync.url) { clearTimeout(sheetTimer); sheetTimer = setTimeout(runSheets, 20000); }
+    for (const d of shareSyncUrl()) await saveDb(d);
+    if (next.settings.sync.auto && next.settings.sync.url) scheduleSheets(next.book, 20000);
     return true;
   },
   nextCode: async () => { await ready; const c = M.nextCode(cur()); await saveDb(cur()); return c; },
