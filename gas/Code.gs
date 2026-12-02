@@ -32,7 +32,7 @@ function doPost(e) {
       (body.sheets || []).forEach(function (sh) { writeSheet_(ss, sh); });
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 11 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 12 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -75,7 +75,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 11, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 12, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -176,7 +176,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 11 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 12 };
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -393,8 +393,8 @@ function ocPage_(body) {
   var name = ocSheetName_(body.slot);
   var ws = ss.getSheetByName(name) || ss.insertSheet(name);
   var html = String(body.html || '');
-  // 第 11 版起上限 9MB（GIF 動圖要原檔放進網頁才會動）
-  if (html.length > 9000000) throw new Error('網頁太大');
+  // 第 12 版起上限 20MB（GIF 動圖要原檔放進網頁才會動）
+  if (html.length > 21000000) throw new Error('網頁太大');
   var rows = [[String(body.title || '我的設定').slice(0, 100)]];
   for (var i = 0; i < html.length; i += 40000) rows.push([html.substr(i, 40000)]);
   ws.clear();
@@ -446,4 +446,4 @@ function ocServe_(slot, raw) {
   }
   return HtmlService.createHtmlOutput(html).setTitle(title).addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
-// ===== 繪師委託帳本同步腳本 v11 到這裡結束（貼上後最後一行要是這一行） =====
+// ===== 繪師委託帳本同步腳本 v12 到這裡結束（貼上後最後一行要是這一行） =====

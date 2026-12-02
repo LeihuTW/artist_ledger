@@ -1215,7 +1215,7 @@ function scriptUpdateGuide(reason, retry) {
       <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
         <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
           <ol>
-            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v11 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v12 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
             <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
             <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
             <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
@@ -2284,9 +2284,10 @@ async function ocBuild(pub, onStep) {
   const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); recList.forEach((r) => all.push(r.f.file)); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
   // 發布的網頁連同圖片要在 2MB 內（同步腳本的上限），依張數分配每張大小；頭像另外很小
   // GIF：放得下就原檔放進網頁（保留動畫），太大的才變成靜態 JPEG
-  // 同步腳本第 11 版起網頁上限 9MB（舊版 2MB），GIF 才放得進去
-  const big = pub && (S.ocVer || 0) >= 11;
-  const LIM = big ? { page: 8400000, one: 4500000, gifs: 7000000, av: 1500000 } : { page: 1700000, one: 700000, gifs: 950000, av: 450000 };
+  // 同步腳本第 12 版起網頁上限 20MB（第 11 版 9MB、更舊 2MB），GIF 才放得進去
+  const sv = pub ? (S.ocVer || 0) : 0, big = sv >= 11, huge = sv >= 12;
+  const LIM = huge ? { page: 19500000, one: 10500000, gifs: 17000000, av: 3000000, max: 21000000 }
+    : big ? { page: 8400000, one: 4500000, gifs: 7000000, av: 1500000, max: 9000000 } : { page: 1700000, one: 700000, gifs: 950000, av: 450000, max: 2000000 };
   const raw = {}, rels = [...new Set(all.filter((x) => x !== 'avatar'))];
   let n = 0;
   for (const rel of rels) { if (onStep) onStep(++n, all.length); raw[rel] = await api.imageData(rel, 1600); }
@@ -2327,7 +2328,7 @@ async function ocBuild(pub, onStep) {
   }
   const recs = [];
   for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw || !!r.f.nsfw });
-  return { data: { recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big };
+  return { data: { recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big: huge, max: LIM.max };
 }
 const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
 // 資料卡或網頁樣式改了：已經發布過的網頁自動更新（沒網路或腳本有問題時只跳提示）
@@ -3210,21 +3211,21 @@ const A = {
     try {
       if (!(await ocCheckScript())) { S.ocBusy = ''; render(); return; }
       S.ocBusy = '準備中…'; render();
-      const { data, urls, stilled, big } = await ocBuild(true, (n, total) => { S.ocBusy = `壓縮圖片 ${n}／${total}…`; render(); });
+      const { data, urls, stilled, big, max } = await ocBuild(true, (n, total) => { S.ocBusy = `壓縮圖片 ${n}／${total}…`; render(); });
       S.ocBusy = '發布網頁…'; render();
       // 網頁上的名片代碼用剛上傳好的圖片網址，第一次發布也能帶到設定
       const mp = myProfile(), pubP = Object.assign({}, mp, { ocUrl: mp.ocUrl || 'pending' });
       let code = ''; try { code = Card.encode(Object.assign({}, mp, { ocCard: ocCardOf(pubP) }), CLIENT() ? 'client' : 'artist'); } catch (e) { code = ''; }
       const html = OcPage.render(data, ocStyleOf(), Object.assign(ocOpts(undefined, code), { lite: true }));
-      if (html.length > (big ? 9000000 : 2000000)) throw new Error(big ? '圖片太多，網頁超過 9MB，請減少幾張圖片再發布' : '圖片太多，網頁超過 2MB，請減少幾張補充圖片再發布');
+      if (html.length > max) throw new Error(max > 9000000 ? '圖片太多，網頁超過 20MB，請減少幾張圖片再發布' : max > 2000000 ? '圖片太多，網頁超過 9MB，請減少幾張圖片再發布' : '圖片太多，網頁超過 2MB，請減少幾張補充圖片再發布');
       const r = await api.ocCall({ action: 'ocPage', html, slot: CLIENT() ? '' : 'artist', title: `${data.nickname || ''} ${OCW().of.slice(1)}` });
       if (!r.ok) throw new Error(r.error || '發布失敗');
       if (!r.page) throw new Error(OC_OLD);
       const url = String(r.base).replace(/\?.*$/, '') + (CLIENT() ? '?oc=1' : '?oc=2');
       S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocUrl: url, ocPub: {} });
       S.ocBusy = ''; await commit(); toast(auto ? `✓ 已自動更新網路上的${OCW().page}` : `✓ 已發布${OCW().page}`, 5000);
-      if (stilled && !big) scriptUpdateGuide(`${I18N.L('網頁已經發布，但有')} ${stilled} ${I18N.L('張 GIF 太大，網頁上先變成靜態圖。')}\n${I18N.L('目前的同步腳本只能放 2MB 的網頁；更新到第 11 版後可以放到 9MB，GIF 就會保留動畫。照下面步驟更新，再按「再試一次」。')}`, 'oc');
-      else if (stilled) toast(`${stilled} ${I18N.L('張 GIF 超過 3MB，網頁上會是靜態圖')}`, 6000);
+      if (stilled && !big) scriptUpdateGuide(`${I18N.L('網頁已經發布，但有')} ${stilled} ${I18N.L('張 GIF 太大，網頁上先變成靜態圖。')}\n${I18N.L('目前的同步腳本放不下這麼大的網頁；更新到第 12 版後可以放到 20MB，GIF 就會保留動畫。照下面步驟更新，再按「再試一次」。')}`, 'oc');
+      else if (stilled) toast(`${stilled} ${I18N.L('張 GIF 超過 7MB，網頁上會是靜態圖')}`, 6000);
       if (S.ocAgain) { S.ocAgain = false; A.ocPublish(null, true); }
     } catch (e) {
       S.ocBusy = ''; S.ocAgain = false; render();
