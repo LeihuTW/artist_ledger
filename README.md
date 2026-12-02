@@ -5,14 +5,14 @@
 - **繪師帳**：記錄接到的委託、收款、死線，可以做公開排單。
 - **委託者帳**：記錄你委託繪師的進度、付款、交稿日，並為每位繪師建一張資料卡（排單頁、價目表、收款方式）。
 
-目前版本：**1.7.2**｜製作人 肯茲｜問題回報：leihustore@gmail.com
+目前版本：**1.7.3**｜製作人 肯茲｜問題回報：leihustore@gmail.com
 
 ## 下載
 
 | 版本 | 下載 | 說明 |
 |---|---|---|
-| Windows 安裝版 | [ArtistLedger-Setup-1.7.2.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.7.2.exe) | 一般使用者選這個 |
-| Windows 免安裝版 | [ArtistLedger-Portable-1.7.2.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.7.2.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
+| Windows 安裝版 | [ArtistLedger-Setup-1.7.3.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.7.3.exe) | 一般使用者選這個 |
+| Windows 免安裝版 | [ArtistLedger-Portable-1.7.3.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.7.3.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
 | 網頁版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手機瀏覽器打開，加到主畫面 |
 
 檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。
@@ -53,13 +53,13 @@
 ## 電腦版（Windows 10／11）
 
 ### 安裝版
-1. 下載 `ArtistLedger-Setup-1.7.2.exe` 並執行。
+1. 下載 `ArtistLedger-Setup-1.7.3.exe` 並執行。
 2. Windows 若跳出「Windows 已保護您的電腦」，按「其他資訊 › 仍要執行」（程式沒有付費的程式碼簽章，所以會出現這個提示）。
 3. 不需要系統管理員權限。資料存在「文件\ArtistLedger」，解除安裝時不會刪除。
 4. 第一次開啟會有設定精靈，記得到「設定與備份」加一個備份位置。
 
 ### 免安裝版
-1. 下載 `ArtistLedger-Portable-1.7.2.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
+1. 下載 `ArtistLedger-Portable-1.7.3.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
 2. 之後執行資料夾裡的 `ArtistLedger.exe`。資料存在同資料夾的 `data`，整個資料夾可以帶著走。
 3. 請不要刪掉資料夾裡的 `portable.txt`，也不要放在「Program Files」。
 4. 免安裝版沒有開始功能表捷徑，Windows 可能不會跳提醒，到「設定與備份」按「建立桌面與開始功能表捷徑」即可。
