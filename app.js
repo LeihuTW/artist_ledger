@@ -1288,7 +1288,7 @@ function scriptUpdateGuide(reason, retry) {
       <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
         <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
           <ol>
-            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v12 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v13 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
             <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
             <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
             <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
@@ -1509,11 +1509,15 @@ function vSettings() {
           if (u.newer && L) return head + `<div class="warnpanel" style="padding:12px 14px;line-height:1.7"><b>有新版本 v${esc(L.version)}</b>${L.date ? `（${esc(L.date)}）` : ''}
             ${L.notes.length ? `<ul style="margin:6px 0;padding-left:20px">${L.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
             ${L.files.length ? `<details><summary>檔案檢查碼（SHA-256）</summary>${L.files.map((f) => `<div class="mono" style="word-break:break-all;margin-top:4px">${esc(f.name)}<br>${esc(f.sha256)}</div>`).join('')}<p class="hint">下載後可以在 PowerShell 輸入 <span class="mono">Get-FileHash 檔名</span> 比對，數字一樣就代表檔案沒被改過。</p></details>` : ''}
-            <div class="mt"><button class="btn pri sm" data-act="openUpdate" ${L.page ? '' : 'disabled'}>開啟下載頁</button></div></div>`;
+            <div class="mt row" style="gap:6px">${updButtons(L)}<button class="btn sm" data-act="openUpdate" ${L.page ? '' : 'disabled'}>開啟下載頁</button></div>${updNote()}</div>`;
           return head + (L ? '<div style="color:var(--ok)">✓ 已是最新版本</div>' : '');
         })()}
         <div class="row"><button class="btn sm" data-act="checkUpdate">立即檢查更新</button></div>
-        <label class="chk"><input type="checkbox" data-chg="autoUpdateCheck" ${set.autoUpdateCheck ? 'checked' : ''}> 自動檢查新版本（只會通知，不會自動下載安裝）</label>
+        <label class="f">有新版本時<select data-chg="updateMode">
+          <option value="off"${!set.autoUpdateCheck ? ' selected' : ''}>不自動檢查（自己按「立即檢查更新」）</option>
+          <option value="notify"${set.autoUpdateCheck && set.updateMode !== 'auto' ? ' selected' : ''}>自動檢查，只通知我（自己決定要不要更新）</option>
+          <option value="auto"${set.autoUpdateCheck && set.updateMode === 'auto' ? ' selected' : ''}>自動下載，關閉程式時更新</option>
+        </select><span class="hint" style="margin:0">自動更新只換程式檔，帳本資料不會動；更新前會檢查檔案的 SHA-256 檢查碼。</span></label>
         <details><summary class="sub">進階：版本資訊網址</summary>
           <label class="f mt">${info.hasBuiltinUpdateUrl ? '留空就使用內建網址' : '這一版沒有內建網址，請填入開發者提供的連結'}<input type="url" data-chg="updateUrl" value="${esc(set.updateUrl)}" placeholder="Google 雲端硬碟的分享連結或 https 網址"></label>
         </details>
@@ -2048,6 +2052,20 @@ function imgPanel() {
   const x = api.imageState();
   const msg = x.running ? I18N.L(`正在從 Google 雲端下載圖片…（已下載 ${x.got} 張）`) : x.status ? escT(IMG_MSG[x.status] || '') + (x.status === 'error' && x.error ? `：${esc(x.error)}` : '') : escT('電腦版開了「備份到 Google 雲端」後，手機會從雲端備份下載缺的圖片（同步完成後自動進行）。');
   return `<div class="infobox col" style="gap:6px"><b>${escT('圖片')}</b><span class="sub" style="font-size:13px">${msg}</span><button class="btn sm" data-act="pullImages" style="width:max-content" ${x.running || !scriptUrl() ? 'disabled' : ''}>${escT('下載圖片')}</button></div>`;
+}
+// 版本更新：一鍵下載並更新（電腦版）
+function updButtons(L) {
+  const u = S.upd || {};
+  if (!u.can || !u.can.ok) return '';
+  if (u.ver === L.version) return `<button class="btn pri sm" data-act="updRestart">立即重新開啟並更新</button>`;
+  return `<button class="btn pri sm" data-act="updDownload" ${u.busy ? 'disabled' : ''}>${u.busy ? I18N.L(`下載中… ${u.progress || 0}%`) : escT('下載並更新')}</button>`;
+}
+function updNote() {
+  const u = S.upd || {};
+  if (u.error) return `<div class="badc mt">${escT(u.error)}</div>`;
+  if (u.can && !u.can.ok && u.can.why) return `<div class="hint mt">${escT(u.can.why)}</div>`;
+  if (u.ver) return `<div class="hint mt">${escT('新版本已下載好。關閉程式後會自動換成新版，也可以按「立即重新開啟並更新」。')}</div>`;
+  return '';
 }
 function setupWizard() {
   const set = S.db.settings;
@@ -3611,6 +3629,7 @@ const A = {
   checkUpdate: async () => {
     toast('檢查中…');
     const r = await api.checkUpdate();
+    if (api.updateState) S.upd = await api.updateState();
     S.db = await api.getDb(); render();
     toast(!r.ok ? `檢查失敗：${r.error}` : r.newer ? `有新版本 v${r.latest.version}` : '目前已是最新版本', 4000);
   },
@@ -3862,6 +3881,8 @@ const A = {
     });
   },
   pullImages: async () => { const p = api.pullImages(true); render(); const x = await p; toast(x.status === 'ok' ? '圖片都下載好了' : IMG_MSG[x.status] || '下載圖片失敗', 6000); },
+  updDownload: async () => { const r = await api.downloadUpdate(); if (!r.ok) toast(r.error, 6000); else toast('新版本已下載好'); },
+  updRestart: async () => { const r = await api.restartUpdate(); if (!r.ok) toast(r.error, 5000); },
   copyPublicUrl: async () => { await api.copyText(S.db.settings.sync.url); toast('已複製公開網址'); },
   rmAccount: async (el) => {
     const used = S.db.commissions.some((c) => c.payments.some((p) => p.account === el.dataset.id));
@@ -3908,6 +3929,7 @@ const C = {
   unpaidRemindDays: async (el) => { S.db.settings.unpaidRemindDays = Math.max(0, Number(el.value) || 0); await commit('已儲存'); },
   privacyMode: async (el) => { await api.setPrivacy(el.checked); S.db.settings.privacyMode = el.checked; render(); },
   autoUpdateCheck: async (el) => { S.db.settings.autoUpdateCheck = el.checked; await commit(); },
+  updateMode: async (el) => { S.db.settings.autoUpdateCheck = el.value !== 'off'; S.db.settings.updateMode = el.value === 'auto' ? 'auto' : 'notify'; await commit('已儲存'); if (el.value !== 'off' && api.checkUpdate) api.checkUpdate(); },
   updateUrl: async (el) => { S.db.settings.updateUrl = el.value.trim(); await commit('已儲存'); },
   caption: async (el) => {
     const { slot, owner, fid } = el.dataset;
@@ -4123,6 +4145,31 @@ document.addEventListener('drop', async (e) => {
 
 window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; render(); $('#view').scrollTop = 0; });
 
+// 程式更新後：如果這一版需要較新的同步腳本，跳提示帶使用者去更新（每台裝置、每個版本只主動提醒一次）
+const SCRIPT_VER = 13;
+async function afterUpdateScriptCheck() {
+  let last = ''; try { last = localStorage.getItem('al-lastver') || ''; } catch (e) { /* 讀不到就當第一次 */ }
+  const now = (S.info && S.info.version) || '';
+  if (!now || last === now) return;
+  try { localStorage.setItem('al-lastver', now); } catch (e) { /* 存不了下次再提醒 */ }
+  if (!last || !scriptUrl() || !api.ocCall) return; // 第一次安裝或沒設定同步：不用提醒
+  const r = await api.ocCall({ action: 'info' }).catch(() => null);
+  if (!r || !r.ok) return; // 連不上時不打擾，同步頁本來就會顯示錯誤
+  const v = Number(r.ver) || 0;
+  if (v >= SCRIPT_VER || S.modal) return;
+  openModal(`<h2>已更新到 v${esc(now)}，同步腳本也要更新</h2>
+    <p class="sub" style="line-height:1.7">${escT('這一版用到新的同步腳本功能')}（${escT('需要第')} ${SCRIPT_VER} ${escT('版，你目前是第')} ${v || '?'} ${escT('版')}）。${escT('不更新的話，電腦與手機同步和 Google 表格還是能用，但下面這些新功能會不能用：')}</p>
+    <ul style="margin:6px 0;padding-left:20px;line-height:1.8">${SCRIPT_NEEDS.filter((x) => x.v > v).map((x) => `<li>${escT(x.t)}</li>`).join('')}</ul>
+    <form><div class="foot"><button type="button" class="btn" data-act="close">之後再說</button><button class="btn pri" type="submit">看更新步驟（約 3 分鐘）</button></div></form>`, {
+    onSubmit: () => { setTimeout(() => scriptUpdateGuide(`${I18N.L('目前是第')} ${v || '?'} ${I18N.L('版，需要第')} ${SCRIPT_VER} ${I18N.L('版')}`, ''), 50); }
+  });
+}
+// 每一版腳本加了什麼（給提示用）
+const SCRIPT_NEEDS = [
+  { v: 9, t: '發布作品集／設定網頁' },
+  { v: 12, t: '作品集網頁放 GIF 動圖（網頁上限 20MB）' },
+  { v: 13, t: '手機版抓臺灣銀行匯率、自訂縮網址' }
+];
 // ───────── 啟動 ─────────
 (async () => {
   S.info = await api.info();
@@ -4141,6 +4188,7 @@ window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; re
     if (!S.modal && !typing) render();
     if (!x.running && x.status === 'nobackup' && !S.imgTipShown) { S.imgTipShown = true; toast(IMG_MSG.nobackup, 9000); }
   });
+  if (api.updateState) { api.updateState().then((x) => { S.upd = x; }).catch(() => {}); api.onUpdateState((x) => { S.upd = x; if (!S.modal && location.hash === '#/settings') render(); }); }
   api.onNav((r) => { location.hash = r.replace(/^#?/, '#'); if (/sync\/why/.test(r)) showSyncWhy(); });
   api.onSyncState((s) => { S.syncRunning = s.running; if (!S.modal) sideStatus(); });
   api.onBackupState((s) => {
@@ -4153,4 +4201,5 @@ window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; re
   render();
   if (/^#\/sync\/why/.test(location.hash)) showSyncWhy();
   if (!S.db.settings.setupDone) setupWizard();
+  else setTimeout(afterUpdateScriptCheck, 4000);
 })();

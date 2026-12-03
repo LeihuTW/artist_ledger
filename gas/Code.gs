@@ -476,4 +476,4 @@ function ocServe_(slot, raw) {
   }
   return HtmlService.createHtmlOutput(html).setTitle(title).addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
-// ===== 繪師委託帳本同步腳本 v12 到這裡結束（貼上後最後一行要是這一行） =====
+// ===== 繪師委託帳本同步腳本 v13 到這裡結束（貼上後最後一行要是這一行） =====
