@@ -462,3 +462,13 @@ body.privacy .avcrop{filter:blur(14px)}
 .galdate{gap:6px;font-size:13px;color:var(--ink2);white-space:nowrap}.galdate input{width:auto;height:36px}
 .galh{margin:6px 0 8px;font-size:15px}.galh a{color:inherit}
 @media (max-width:760px){.galdate{flex:1 1 100%}.galdate input{flex:1 1 0;min-width:0}.galbar .grow{display:none}}
+.fxseg{max-width:420px}
+.fxrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px 12px;margin-top:8px}.fxrow .hint{grid-column:1/-1;margin:0}
+.fxrow[hidden],.fxpp[hidden],.fxpp label[hidden]{display:none}
+.fxpp{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+@media (max-width:560px){.fxrow{grid-template-columns:1fr}}
+.collab-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,2fr) auto;gap:6px;align-items:center}
+@media (max-width:560px){.collab-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.collab-row [name=cbnote]{grid-column:1/-1;order:3}}
+.cbbox{border:1px solid var(--line,#E6E1D7);border-radius:8px;padding:8px 10px}.cbbox .t td{padding:6px 4px}
+.cbpick{border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:8px}.cbpick[hidden]{display:none}
+.cbpick-list{max-height:200px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px}.cbpick-list label[hidden]{display:none}

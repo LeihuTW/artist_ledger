@@ -626,9 +626,10 @@ function vCommission(id) {
         <div class="between"><h2>收款紀錄</h2><span class="sub">${extra ? `報價 ${money(base)} ＋ 額外 ${money(extra)} ＝ <b>${money(price)}</b>` : `報價 ${money(price)}`}</span></div>
         <div class="bar big mt"><i style="width:${price ? Math.min(100, (paid / price) * 100) : 0}%"></i></div>
         <div class="sub" style="margin-top:6px">已收 ${money(paid)}${price ? `（${Math.round((paid / price) * 100)}%）` : ''}｜未收 ${money(M.unpaid(c))}</div>
+        ${collabPanel(c, price)}
         <table class="t mt"><thead><tr><th>項目</th><th>金額</th><th>狀態</th><th></th></tr></thead><tbody>
         ${c.payments.map((p) => `<tr>
-          <td><span style="white-space:nowrap">${esc(p.label)}</span>${p.extra ? ' <span class="tag xtag">額外</span>' : ''}${p.proof ? ` <button class="btn sm ghost" style="padding:0 4px" data-act="viewProof" data-owner="${c.id}" data-pid="${p.id}" aria-label="看匯款截圖">🧾</button>` : ''}<div class="sub" style="font-size:12px">${esc([p.method, p.source, pv(M.accountLabel(S.db, p.account)), CLIENT() && p.payer ? '→ ' + pv(p.payer) : ''].filter(Boolean).join('｜'))}</div>${p.note ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(p.note)}</div>` : ''}</td>
+          <td><span style="white-space:nowrap">${esc(p.label)}</span>${p.extra ? ' <span class="tag xtag">額外</span>' : ''}${p.proof ? ` <button class="btn sm ghost" style="padding:0 4px" data-act="viewProof" data-owner="${c.id}" data-pid="${p.id}" aria-label="看匯款截圖">🧾</button>` : ''}<div class="sub" style="font-size:12px">${esc([p.method, p.source, pv(M.accountLabel(S.db, p.account)), CLIENT() && p.payer ? '→ ' + pv(p.payer) : ''].filter(Boolean).join('｜'))}</div>${fxLine(p)}${p.note ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(p.note)}</div>` : ''}</td>
           <td>${amt(p.amount)}</td>
           <td><button class="btn sm ${p.status === 'paid' ? '' : 'danger'}" data-act="payToggle" data-owner="${c.id}" data-pid="${p.id}">${p.status === 'paid' ? `${esc(md(p.date))} 已收` : '未收'}</button></td>
           <td><button class="btn sm ghost" data-act="payEdit" data-owner="${c.id}" data-pid="${p.id}">編輯</button></td></tr>`).join('') || '<tr><td colspan="4" class="sub">還沒有收款紀錄</td></tr>'}
@@ -1136,8 +1137,8 @@ function vSync() {
         <label class="f">已結案的委託保留幾天<input type="number" min="0" max="365" data-chg="ppDays" value="${pp.deliveredDays}"></label>
         <div class="row"><button class="btn" data-act="openPublic">在瀏覽器預覽</button><button class="btn" data-act="exportPublic">匯出 HTML 檔</button></div>
         <div class="f"><span>公開網址（同步後就會更新）</span>
-          ${s.url ? `<div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(s.url)}" aria-label="公開網址"><button class="btn sm" data-act="copyPublicUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(s.url)}">複製縮網址</button></div>
-          <span class="hint">這個 Apps Script 網址打開就是排單網頁，可以放在 X 個人簡介。網址太長就按「複製縮網址」，會產生 is.gd 短網址${shortOf(s.url) ? `（${esc(shortOf(s.url))}）` : ''}。</span>`
+          ${s.url ? `<div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(s.url)}" aria-label="公開網址"><button class="btn sm" data-act="copyPublicUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(s.url)}">複製縮網址</button><button class="btn sm" data-act="customShort" data-url="${esc(s.url)}">自訂縮網址</button></div>
+          <span class="hint">這個 Apps Script 網址打開就是排單網頁，可以放在 X 個人簡介。網址太長就按「複製縮網址」，會產生 is.gd 短網址；想要好記的名字可以按「自訂縮網址」${shortOf(s.url) ? `（${esc(shortOf(s.url))}）` : ''}。</span>`
           : '<span class="hint">完成上方的「開始使用 Google 同步」後，就會有公開網址。</span>'}</div>
         <p class="hint" style="margin:0">想讓委託人查進度：同一個 <span class="mono">/exec</span> 網址直接打開就是公開排單網頁（清單／看板可切換），把它貼到 X 置頂或委託頁就好。</p>
       </section>`}
@@ -1332,6 +1333,7 @@ function setupPanel() {
       ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', `<form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" placeholder="AL1- 開頭的連線代碼" aria-label="貼上連線代碼"><button class="btn pri" type="submit">連線</button></form>
         <span class="keywarn">連線代碼等於你的帳本鑰匙：請直接在自己的裝置之間複製貼上，不要用 LINE 或 Email 傳送。</span>`)}
     </ol>` : ''}
+    ${WEB() ? `<p class="hint" style="margin:0">${escT(IMG_SYNC_TIP)}</p>` : ''}
   </section>`;
 }
 
@@ -1346,7 +1348,8 @@ function connectedPanel() {
   return `<section class="panel mt col">
     <div class="between"><h2>✓ 已連上你的 Google 試算表</h2><div class="row">${sm.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(sm.sheetUrl)}">開啟試算表 ↗</button>` : ''}<button class="btn pri" data-act="runCloud" ${eff.url && !S.cloudRunning ? '' : 'disabled'}>立即同步</button></div></div>
     <div class="sub">${status}</div>
-    <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。圖片檔案不會同步，只同步文字資料（圖片請用「設定與備份」的備份）。</p>
+    <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。圖片不走同步：電腦版在「設定與備份」把「Google 雲端」加進備份位置後，手機會自動從雲端備份下載缺的圖片。</p>
+    ${imgPanel()}
     <label class="chk"><input type="checkbox" data-chg="cloudAuto" ${c.auto !== false ? 'checked' : ''}> 自動同步</label>
     ${!WEB() ? `<div class="qrbox col">
       <h3 style="margin:0">連接手機或另一台電腦</h3>
@@ -1383,7 +1386,8 @@ function vSettings() {
       </section>
       ${WEB() ? `<section class="panel col">
         <h2>備份</h2>
-        <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 表格同步頁），文字資料就會存一份在你的 Google 試算表。圖片不會同步，可以定期匯出備份檔存到雲端硬碟。</p>
+        <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 表格同步頁），文字資料就會存一份在你的 Google 試算表。圖片會從電腦的 Google 雲端備份下載（見下方）；也可以定期匯出備份檔存到雲端硬碟。</p>
+        ${imgPanel()}
         <div class="row"><button class="btn pri" data-act="runBackup">匯出備份檔（含圖片）</button><button class="btn" data-act="mobileDrive" ${S.backupRunning ? 'disabled' : ''}>${S.backupRunning ? '上傳中…' : '備份到 Google 雲端'}</button><button class="btn" data-act="restore">從備份檔還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
         <p class="hint" style="margin:0">「備份到 Google 雲端」會把備份檔（含圖片）上傳到你的雲端硬碟「ArtistLedger 備份 › 手機備份」，需要先設定電腦與手機同步。要還原時，從雲端硬碟下載那個檔案，再按「從備份檔還原」。</p>
         ${S.db.meta.lastBackup ? `<div class="sub">上次匯出：${esc(new Date(S.db.meta.lastBackup.at).toLocaleString(LOC(), { hour12: false }))}</div>` : ''}
@@ -1464,6 +1468,10 @@ function vSettings() {
           <button class="btn sm" type="submit">新增</button></form>
         <div class="f">收款方式選項<span class="hint" style="margin:0">${CLIENT() ? '你會用哪些方式付錢給繪師' : '你接受哪些方式收款'}，例：銀行轉帳、LINE Pay、PayPal。點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('payMethods', set.payMethods, '新增方式')}</div>
         <div class="f">款項來源選項<span class="hint" style="margin:0">點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('paySources', set.paySources, '新增來源')}</div>
+        ${CLIENT() ? '' : (() => { const pc = M.paypalCfg(set); return `<div class="f"><span>PayPal 手續費（收款方式是 PayPal 時會幫你算）</span>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f" style="width:110px">費率 %<input type="number" min="0" step="0.01" data-chg="ppPct" value="${pc.pct}"></label><label class="f" style="width:110px">換匯匯差 %<input type="number" min="0" step="0.01" data-chg="ppConvPct" value="${pc.conv}"></label>
+          ${['USD', 'JPY', 'CNY', 'TWD'].map((c) => `<label class="f" style="width:110px">固定費 ${FX_SYM[c]}<input type="number" min="0" step="0.01" data-chg="ppFixed" data-cur="${c}" value="${pc.fixed[c] || 0}"></label>`).join('')}</div>
+          <span class="hint" style="margin:0">預設是 PayPal 台灣商家跨境收款：4.4% ＋ 固定費（US$0.30、¥40、NT$10），收到後換成台幣再扣約 4% 匯差（2026-05-28 公布）。人民幣 PayPal 沒有公布固定費，需要的話自己填。</span></div>`; })()}
         <div class="f">款項項目選項<span class="hint" style="margin:0">記一筆時可以直接點選。小費、修圖費、加購、急件費、修改加價會自動算成「額外加收」，加到總額。</span>${chipEditor('payLabels', set.payLabels, '新增項目')}</div>
       </section>
       <section class="panel col" style="gap:4px">
@@ -1554,7 +1562,10 @@ function vMore() {
 // ───────── 對話框 ─────────
 function openModal(html, opts = {}) {
   closeModal(true);
-  const root = $('#modal-root');
+  // 每次開視窗都換一個新的容器：舊視窗在 onOpen 綁的事件會一起丟掉。
+  // 以前容器共用，開過幾次同一個視窗後，按一下會觸發好幾次（例：作品集按 × 連後面的一起刪）
+  const old = $('#modal-root'), root = old.cloneNode(false);
+  old.replaceWith(root);
   const note = PV() && /<form/.test(html) && /<input|<textarea/.test(html) ? '<div class="priv-note">隱私模式中：表單裡的資料不會打碼，直播或截圖時請注意。</div>' : '';
   root.innerHTML = tr(`<div class="modal-bg" data-bg="1"><div class="modal ${opts.wide ? 'wide' : ''} ${opts.cls || ''}" role="dialog" aria-modal="true">${note}${html}</div></div>`);
   S.modal = opts;
@@ -1590,6 +1601,8 @@ function confirmBox(msg, detail, okText = '確定') {
   });
 }
 
+// 合委的一列：對象、分攤金額、備註（例：付款狀況、聯絡方式）
+const collabRow = (x) => `<div class="collab-row"><input type="hidden" name="cbid" value="${esc(x.id || '')}"><input type="hidden" name="cbcid" value="${esc(x.clientId || '')}"><input type="text" name="cbname" value="${esc(x.name || '')}" maxlength="40" placeholder="合委對象" aria-label="合委對象" list="cb-dl"><input type="number" min="0" name="cbamt" value="${esc(x.amount || '')}" placeholder="分攤金額" aria-label="分攤金額"><input type="text" name="cbnote" value="${esc(x.note || '')}" maxlength="100" placeholder="備註（選填）" aria-label="備註"><button type="button" class="btn sm ghost danger" data-cbrm aria-label="移除這位">×</button></div>`;
 function formCommission(c, presetClient) {
   const isNew = !c;
   const set = S.db.settings;
@@ -1625,6 +1638,16 @@ function formCommission(c, presetClient) {
     <label class="f full">規格<input type="text" name="spec" value="${esc(c.spec)}" placeholder="例：全身、PSD 拆件約 60 層、4000×6000 px"></label>
     <label class="f full">授權範圍<input type="text" name="license" value="${esc(c.license)}" list="lic-dl" placeholder="例：個人使用，商用另議"><datalist id="lic-dl"><option value="個人使用"><option value="個人直播使用，商用需另議"><option value="商業使用（含周邊）"><option value="買斷"></datalist></label>
     <label class="chk full"><input type="checkbox" name="portfolioOk" ${c.portfolioOk ? 'checked' : ''}> 委託人同意完稿後放作品集</label>
+    <div class="f full"><span>合委（多人一起出錢委託）</span>
+      <span class="hint" style="margin:0">${CLIENT() ? '和別人一起委託時，記下其他合委的人和各自分攤的金額，剩下的就是你要付的。' : '幾個人一起委託同一張時，記下其他合委的人和各自分攤的金額，剩下的算上面選的委託人。'}</span>
+      <div class="col" style="gap:6px" data-cbrows>${(c.collab || []).map(collabRow).join('')}</div>
+      <datalist id="cb-dl">${clients.map((cl) => `<option value="${esc(nickOf(cl))}">`).join('')}</datalist>
+      <div class="row" style="gap:6px"><button type="button" class="btn sm" data-cbadd>＋ 新增合委對象</button>${clients.length ? `<button type="button" class="btn sm" data-cbpick>從${CLIENT() ? '繪師名冊' : '委託人名冊'}選多位…</button>` : ''}</div>
+      <div class="cbpick" data-cbpicker hidden>
+        <input type="search" data-cbq placeholder="搜尋名字" aria-label="搜尋名字">
+        <div class="cbpick-list">${clients.map((cl) => `<label class="chk" data-cbn="${esc(nickOf(cl).toLowerCase())}"><input type="checkbox" data-cbc="${cl.id}"> ${esc(nickOf(cl))}${cl.name && cl.nickname ? `（${esc(cl.name)}）` : ''}</label>`).join('')}</div>
+        <div class="row" style="gap:6px"><button type="button" class="btn sm pri" data-cbaddsel>加入勾選的人</button><button type="button" class="btn sm" data-cbpick>收起</button></div>
+      </div></div>
     ${CLIENT() ? '' : `<label class="f">公開排單顯示方式<select name="publicMode">
       <option value="nick"${(c.publicMode || 'nick') === 'nick' ? ' selected' : ''}>顯示委託人暱稱</option>
       <option value="anon"${c.publicMode === 'anon' ? ' selected' : ''}>匿名（顯示為「保密委託」）</option>
@@ -1635,6 +1658,26 @@ function formCommission(c, presetClient) {
   </form>`, {
     wide: false,
     onOpen: (root) => {
+      const picker = root.querySelector('[data-cbpicker]');
+      root.querySelectorAll('[data-cbpick]').forEach((b) => b.addEventListener('click', () => { picker.hidden = !picker.hidden; if (!picker.hidden) picker.querySelector('[data-cbq]').focus(); }));
+      if (picker) {
+        picker.querySelector('[data-cbq]').addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); picker.querySelectorAll('[data-cbn]').forEach((l) => { l.hidden = !!q && !l.dataset.cbn.includes(q); }); });
+        picker.querySelector('[data-cbaddsel]').addEventListener('click', () => {
+          const w = root.querySelector('[data-cbrows]'), main = root.querySelector('[name=clientId]').value;
+          const have = new Set([...w.querySelectorAll('[name=cbcid]')].map((x) => x.value).filter(Boolean));
+          const names = new Set([...w.querySelectorAll('[name=cbname]')].map((x) => x.value.trim()));
+          let n = 0;
+          picker.querySelectorAll('[data-cbc]:checked').forEach((cb) => {
+            const cl = client(cb.dataset.cbc); cb.checked = false;
+            if (!cl || cl.id === main || have.has(cl.id) || names.has(nickOf(cl))) return;
+            w.insertAdjacentHTML('beforeend', tr(collabRow({ clientId: cl.id, name: nickOf(cl) }))); n++;
+          });
+          picker.hidden = true;
+          toast(n ? `已加入 ${n} 位，記得填分攤金額` : '勾選的人已經在名單裡了');
+        });
+      }
+      root.querySelector('[data-cbadd]').addEventListener('click', () => { const w = root.querySelector('[data-cbrows]'); w.insertAdjacentHTML('beforeend', tr(collabRow({}))); w.lastElementChild.querySelector('input').focus(); });
+      root.querySelector('[data-cbrows]').addEventListener('click', (e) => { const b = e.target.closest('[data-cbrm]'); if (b) b.closest('.collab-row').remove(); });
       const sel = root.querySelector('[data-newclient]'), box = root.querySelector('[data-newclient-box]');
       const upd = () => { box.style.display = sel.value === '__new' ? '' : 'none'; };
       sel.addEventListener('change', upd); upd();
@@ -1689,7 +1732,8 @@ function formCommission(c, presetClient) {
         clientId, title: String(fd.get('title') || '').trim(), type: String((fd.get('type') === '__c' ? fd.get('typeCustom') : fd.get('type')) || '').trim(),
         startDate: fd.get('startDate') || '', deadline: fd.get('deadline') || '', price: Number(fd.get('price')) || 0,
         freeRevisions: Number(fd.get('freeRevisions')) || 0, spec: fd.get('spec') || '', license: fd.get('license') || '',
-        portfolioOk: !!fd.get('portfolioOk'), publicNote: fd.get('publicNote') || '', publicMode: fd.get('publicMode') || 'nick', notes: fd.get('notes') || ''
+        portfolioOk: !!fd.get('portfolioOk'), publicNote: fd.get('publicNote') || '', publicMode: fd.get('publicMode') || 'nick', notes: fd.get('notes') || '',
+        collab: (() => { const am = fd.getAll('cbamt'), nt = fd.getAll('cbnote'), ids = fd.getAll('cbid'), cids = fd.getAll('cbcid'); return fd.getAll('cbname').map((n, i) => { const name = String(n || '').trim(), cl = S.db.clients.find((x) => x.id === cids[i]) || S.db.clients.find((x) => nickOf(x) === name); return Object.assign({ id: ids[i] || uid(), name, amount: Number(am[i]) || 0, note: String(nt[i] || '').trim() }, cl && nickOf(cl) === name ? { clientId: cl.id } : {}); }).filter((x) => x.name || x.amount); })()
       });
       if (isNew) {
         target.stageId = fd.get('stageId') || set.stages[0].id;
@@ -1800,6 +1844,109 @@ function formClient(cl, group) {
 const PAY_LABELS = () => S.db.settings.payLabels || [];
 const PAY_METHODS = () => S.db.settings.payMethods || [];
 const isExtraLabel = (l) => M.EXTRA_LABELS.includes(String(l || '').trim());
+// 單筆委託的合委分攤
+function collabPanel(c, price) {
+  const list = (c.collab || []).filter((x) => x.name || x.amount); if (!list.length) return '';
+  const out = M.collabOut(c), main = CLIENT() ? '我' : nickOf(clientOf(c) || {}) || '委託人';
+  return `<div class="cbbox mt"><div class="between"><b>合委分攤</b><button class="btn sm ghost" data-act="editC" data-id="${c.id}">編輯</button></div>
+    <table class="t" style="margin-top:4px"><tbody>
+      <tr><td>${esc(main)}${CLIENT() ? '' : '（主委託人）'}</td><td>${money(price - out)}</td><td class="sub"></td></tr>
+      ${list.map((x) => `<tr><td>${x.clientId && client(x.clientId) ? `<a href="#/client/${x.clientId}">${esc(x.name)}</a>` : esc(x.name || '—')}</td><td>${money(x.amount)}</td><td class="sub" style="font-size:12px">${esc(x.note)}</td></tr>`).join('')}
+    </tbody></table>${out > price ? '<div class="hint badc">其他人分攤的合計比總價還多，請檢查金額。</div>' : ''}</div>`;
+}
+// ───────── 外幣換算（臺灣銀行牌告）與 PayPal 手續費 ─────────
+const FX_SYM = { TWD: 'NT$', USD: 'US$', JPY: '¥', CNY: 'CN¥' };
+const fxNum = (n, cur) => (cur === 'JPY' ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const fxMoney = (n, cur) => `${FX_SYM[cur] || cur} ${fxNum(n, cur)}`;
+// 收付款清單上的小字：外幣原額、匯率、手續費
+function fxLine(p) {
+  const bits = [];
+  if (p.currency && p.currency !== 'TWD' && p.fxAmount) bits.push(`${fxMoney(p.fxAmount, p.currency)} × ${p.fxRate}${p.fxAt ? `（臺銀 ${esc(p.fxAt)}）` : ''}`);
+  if (p.fee) bits.push(`${I18N.L('PayPal 手續費')} ${p.feeFx && p.currency !== 'TWD' ? fxMoney(p.feeFx, p.currency) + ' ≈ ' : ''}${money(p.fee)}${p.net ? `｜${I18N.L('實收約')} ${money(p.net)}` : ''}`);
+  return bits.length ? `<div class="sub" style="font-size:12px">${bits.join('｜')}</div>` : '';
+}
+function fxBox(p) {
+  const cur = p.currency || 'TWD', kind = p.fxKind || (CLIENT() ? 'spotSell' : 'spotBuy');
+  const cfg = M.paypalCfg(S.db.settings);
+  return `<div class="f full fxbox" data-q>
+    <span>幣別</span>
+    <div class="seg fxseg" role="group" aria-label="幣別">${['TWD', ...M.FX_CURS].map((c) => `<button type="button" data-fxcur="${c}" class="${c === cur ? 'on' : ''}" aria-pressed="${c === cur}">${escT(M.FX_NAMES[c])}</button>`).join('')}</div>
+    <input type="hidden" name="currency" value="${cur}">
+    <div class="fxrow" data-fxrow ${cur === 'TWD' ? 'hidden' : ''}>
+      <label class="f">外幣金額<input type="number" min="0" step="any" name="fxAmount" value="${esc(p.fxAmount || '')}" placeholder="例：100"></label>
+      <label class="f">匯率（1 外幣＝幾元台幣）<span class="row" style="flex-wrap:nowrap;gap:6px"><select name="fxKind" aria-label="匯率種類">${M.FX_KINDS.map(([k, n]) => `<option value="${k}"${k === kind ? ' selected' : ''}>${escT(n)}</option>`).join('')}</select><input type="number" min="0" step="any" name="fxRate" value="${esc(p.fxRate || '')}" aria-label="匯率" style="min-width:90px"><button type="button" class="btn sm" data-fxget>${escT('抓臺銀匯率')}</button></span></label>
+      <input type="hidden" name="fxAt" value="${esc(p.fxAt || '')}">
+      <span class="hint" data-fxinfo>${p.fxAt ? `${escT('臺灣銀行牌告')} ${esc(p.fxAt)}` : escT('會自動抓臺灣銀行今天的牌告匯率，也可以自己改。收外幣用「即期買入」，付外幣用「即期賣出」。')}</span>
+    </div>
+    ${CLIENT() ? '' : `<div class="fxpp" data-ppbox hidden>
+      <label class="chk"><input type="checkbox" name="ppFee" ${p.fee || p.fee == null ? 'checked' : ''}> ${escT('計算 PayPal 手續費')}（${cfg.pct}% ＋ ${escT('固定費')}）</label>
+      <label class="chk"><input type="checkbox" name="ppConv" ${p.ppConv === false ? '' : 'checked'}> ${escT('在 PayPal 換成台幣（多扣約')} ${cfg.conv}% ${escT('匯差')}）</label>
+      <div class="hint" data-ppcalc></div>
+    </div>`}
+  </div>`;
+}
+function fxBind(root, f) {
+  const q = (n) => f.querySelector(`[name=${n}]`);
+  const curEl = q('currency'), row = root.querySelector('[data-fxrow]'), info = root.querySelector('[data-fxinfo]'), pp = root.querySelector('[data-ppbox]');
+  let rates = null, touchedRate = !!(q('fxRate') && q('fxRate').value);
+  const fill = () => {
+    const cur = curEl.value, k = q('fxKind').value;
+    if (cur === 'TWD' || !rates || !rates.rates[cur]) return;
+    const v = rates.rates[cur][k] || rates.rates[cur][k.startsWith('cash') ? k.replace('cash', 'spot') : k.replace('spot', 'cash')] || 0;
+    if (v) { q('fxRate').value = v; q('fxAt').value = rates.at || M.today(); info.textContent = `${I18N.L('臺灣銀行牌告')} ${rates.at || ''}｜${I18N.L(M.FX_KINDS.find((x) => x[0] === k)[1])}`; }
+  };
+  const get = async (force) => {
+    const b = root.querySelector('[data-fxget]'); if (!api.fxRates) { info.textContent = I18N.L('這個版本不能抓匯率，請自己填'); return; }
+    b.disabled = true; info.textContent = I18N.L('正在抓臺灣銀行匯率…');
+    const r = await api.fxRates(force).catch((e) => ({ ok: false, error: e.message }));
+    b.disabled = false;
+    if (r && r.ok) { rates = r; touchedRate = false; fill(); calc(); } else info.textContent = I18N.L((r && r.error) || '臺灣銀行匯率暫時抓不到，可以自己填匯率');
+  };
+  const calc = () => {
+    const cur = curEl.value, fxA = Number(q('fxAmount').value) || 0, rate = Number(q('fxRate').value) || 0;
+    if (cur !== 'TWD' && fxA && rate) q('amount').value = Math.round(fxA * rate);
+    if (!pp) return;
+    const on = M.isPaypal(q('method').value); pp.hidden = !on; if (!on) return;
+    const cfg = M.paypalCfg(S.db.settings), out = pp.querySelector('[data-ppcalc]');
+    q('ppConv').closest('label').hidden = cur === 'TWD';
+    if (!q('ppFee').checked) { out.textContent = ''; return; }
+    const gross = cur === 'TWD' ? Number(q('amount').value) || 0 : fxA;
+    const fee = M.paypalFee(gross, cur, cfg);
+    if (!gross) { out.textContent = I18N.L('填好金額就會算手續費'); return; }
+    const feeTw = cur === 'TWD' ? Math.round(fee) : Math.round(fee * rate);
+    const net = cur === 'TWD' ? gross - fee : Math.round((gross - fee) * rate * (q('ppConv').checked ? 1 - cfg.conv / 100 : 1));
+    out.innerHTML = `${escT('手續費')} ${fxMoney(fee, cur)}${cur === 'TWD' ? '' : ` ≈ ${money(feeTw)}`}｜<b>${escT('實收約')} ${money(net)}</b>${cfg.fixed[cur] ? '' : `<br>${escT('PayPal 沒有公布這個幣別的固定費，只算百分比；可以到「設定 › PayPal 手續費」補上。')}`}`;
+  };
+  root.querySelectorAll('[data-fxcur]').forEach((b) => b.addEventListener('click', () => {
+    curEl.value = b.dataset.fxcur;
+    root.querySelectorAll('[data-fxcur]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+    row.hidden = curEl.value === 'TWD';
+    if (curEl.value !== 'TWD') { if (rates) fill(); else get(false); }
+    calc();
+  }));
+  root.querySelector('[data-fxget]').addEventListener('click', () => get(true));
+  q('fxKind').addEventListener('change', () => { if (rates) fill(); else get(false); calc(); });
+  q('fxRate').addEventListener('input', () => { touchedRate = true; q('fxAt').value = ''; info.textContent = I18N.L('自己填的匯率'); calc(); });
+  ['fxAmount', 'method', 'amount'].forEach((n) => q(n).addEventListener('input', calc));
+  if (pp) pp.addEventListener('change', calc);
+  if (curEl.value !== 'TWD' && !touchedRate) get(false);
+  calc();
+  return { calc };
+}
+// 存檔時從表單拿外幣與手續費資料
+function fxData(fd) {
+  const cur = fd.get('currency') || 'TWD', o = { currency: cur, fxAmount: 0, fxRate: 0, fxKind: '', fxAt: '', fee: 0, feeFx: 0, net: 0, ppConv: true };
+  if (cur !== 'TWD') Object.assign(o, { fxAmount: Number(fd.get('fxAmount')) || 0, fxRate: Number(fd.get('fxRate')) || 0, fxKind: fd.get('fxKind') || '', fxAt: fd.get('fxAt') || '' });
+  if (!CLIENT() && M.isPaypal(fd.get('method')) && fd.get('ppFee') === 'on') {
+    const cfg = M.paypalCfg(S.db.settings), gross = cur === 'TWD' ? Number(fd.get('amount')) || 0 : o.fxAmount;
+    const fee = M.paypalFee(gross, cur, cfg), conv = cur !== 'TWD' && fd.get('ppConv') === 'on';
+    o.feeFx = cur === 'TWD' ? 0 : fee; o.ppConv = conv;
+    o.fee = cur === 'TWD' ? Math.round(fee) : Math.round(fee * o.fxRate);
+    o.net = cur === 'TWD' ? Math.round(gross - fee) : Math.round((gross - fee) * o.fxRate * (conv ? 1 - cfg.conv / 100 : 1));
+  }
+  if (cur === 'TWD') delete o.ppConv;
+  return o;
+}
 function formPayment(c, p) {
   const isNew = !p;
   const unpaidNow = M.unpaid(c);
@@ -1817,7 +1964,8 @@ function formPayment(c, p) {
   ${canQuick ? `<div class="seg mt" role="group" aria-label="輸入方式"><button type="button" data-entry="quick" aria-pressed="${quick}" class="${quick ? 'on' : ''}">快速記錄</button><button type="button" data-entry="full" aria-pressed="${!quick}" class="${quick ? '' : 'on'}">完整</button></div>` : ''}
   <form class="fgrid mt ${quick ? 'qmode' : ''}">
     <label class="f" data-q>款項<input type="text" name="label" value="${esc(p.label)}" list="pl-dl"><datalist id="pl-dl">${PAY_LABELS().map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
-    <label class="f" data-q>金額<input type="number" min="0" name="amount" value="${esc(p.amount)}" required></label>
+    <label class="f" data-q>金額（台幣）<input type="number" min="0" name="amount" value="${esc(p.amount)}" required></label>
+    ${fxBox(p)}
     <div class="f full payquick" data-q>${PAY_LABELS().map((x) => `<button type="button" class="tchip sm" data-plpick="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <label class="chk full" data-q><input type="checkbox" name="extra" ${p.extra ? 'checked' : ''}> 額外加收（小費、修圖費等）：金額加到總額，不從報價裡扣</label>
     ${isNew ? `<div class="f full" data-q><div class="col" style="gap:6px" data-xrows></div><button type="button" class="btn sm" data-addx style="align-self:flex-start">＋ 同時再加一筆（小費、修圖費…）</button></div>` : ''}
@@ -1845,7 +1993,8 @@ function formPayment(c, p) {
       const lab = f.querySelector('[name=label]'), xchk = f.querySelector('[name=extra]');
       const syncX = () => { if (isExtraLabel(lab.value)) xchk.checked = true; };
       lab.addEventListener('change', syncX);
-      root.querySelectorAll('[data-pmpick]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); f.querySelector('[name=method]').value = b.dataset.pmpick; }));
+      root.querySelectorAll('[data-pmpick]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); f.querySelector('[name=method]').value = b.dataset.pmpick; fx.calc(); }));
+      const fx = fxBind(root, f);
       root.querySelectorAll('[data-plpick]').forEach((b) => b.addEventListener('click', () => { lab.value = b.dataset.plpick; xchk.checked = isExtraLabel(lab.value); }));
       const addx = root.querySelector('[data-addx]');
       if (addx) addx.addEventListener('click', () => {
@@ -1868,7 +2017,7 @@ function formPayment(c, p) {
       const data = {
         label: fd.get('label') || '款項', amount: Number(fd.get('amount')) || 0, method: fd.get('method') || '', date: fd.get('date') || '', status: fd.get('status'), proof,
         source: String(fd.get('source') || '').trim(), account: fd.get('account') || '', payer: String(fd.get('payer') || '').trim(), note: fd.get('note') || '',
-        extra: fd.get('extra') === 'on'
+        extra: fd.get('extra') === 'on', ...fxData(fd)
       };
       // 同時加的其他款項：共用日期、方式、狀態、來源、帳戶
       const xl = fd.getAll('xlabel'), xa = fd.getAll('xamount');
@@ -1876,7 +2025,7 @@ function formPayment(c, p) {
       for (const st of [['payLabels', [data.label, ...more.map((x) => x.label)]], ['payMethods', [data.method]]]) for (const v of st[1]) { const t = String(v || '').trim(); if (t && t !== '款項' && !S.db.settings[st[0]].includes(t)) S.db.settings[st[0]].push(t); }
       if (data.source && !S.db.settings.paySources.includes(data.source)) S.db.settings.paySources.push(data.source);
       if (isNew) c.payments.push({ id: uid(), ...data }); else Object.assign(p, data);
-      if (isNew) for (const x of more) c.payments.push({ id: uid(), ...data, ...x, proof: null, note: '', extra: true });
+      if (isNew) for (const x of more) c.payments.push({ id: uid(), ...data, ...x, proof: null, note: '', extra: true, currency: 'TWD', fxAmount: 0, fxRate: 0, fxKind: '', fxAt: '', fee: 0, feeFx: 0, net: 0 });
       touch(c);
       S.modal = null;
       await commit('已記錄收款');
@@ -1886,6 +2035,20 @@ function formPayment(c, p) {
   });
 }
 
+// 手機版：圖片從電腦的 Google 雲端備份下載
+const IMG_SYNC_TIP = '圖片不走同步，只同步文字。要在手機看到圖片，請在電腦版「設定與備份 › 備份」按「＋ Google 雲端」；電腦備份完成後，手機同步時會自動從雲端備份下載圖片。';
+const IMG_MSG = {
+  nobackup: '雲端備份裡還沒有圖片。請在電腦版「設定與備份 › 備份」按「＋ Google 雲端」，備份完成後，手機就會自動下載圖片。',
+  notyet: '有些圖片雲端備份裡還沒有（電腦可能還沒備份到），電腦備份完成後再按「下載圖片」。',
+  error: '下載圖片失敗',
+  ok: '圖片都在這支手機裡了。'
+};
+function imgPanel() {
+  if (!WEB() || !api.imageState) return '';
+  const x = api.imageState();
+  const msg = x.running ? I18N.L(`正在從 Google 雲端下載圖片…（已下載 ${x.got} 張）`) : x.status ? escT(IMG_MSG[x.status] || '') + (x.status === 'error' && x.error ? `：${esc(x.error)}` : '') : escT('電腦版開了「備份到 Google 雲端」後，手機會從雲端備份下載缺的圖片（同步完成後自動進行）。');
+  return `<div class="infobox col" style="gap:6px"><b>${escT('圖片')}</b><span class="sub" style="font-size:13px">${msg}</span><button class="btn sm" data-act="pullImages" style="width:max-content" ${x.running || !scriptUrl() ? 'disabled' : ''}>${escT('下載圖片')}</button></div>`;
+}
 function setupWizard() {
   const set = S.db.settings;
   openModal(`<div class="seg" role="group" aria-label="語言 Language" style="max-width:260px;margin-bottom:10px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-wz="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
@@ -2438,7 +2601,7 @@ const shortOf = (long) => { const m = S.db.settings.shortUrls; return (m && long
 const ocStyleOf = () => myProfile().ocStyle || 'gallery';
 const ocBgOf = () => OcPage.okHex(myProfile().ocBg);
 // 網頁附上名片代碼；代碼產生失敗（例如資料卡還沒填）就不附
-const ocOpts = (bg, code) => { let card = code || ''; try { if (!card) card = myCardCode(); } catch (e) { card = ''; } return { bg: bg === undefined ? ocBgOf() : bg, kind: CLIENT() ? 'client' : 'artist', card, webUrl: (S.info && S.info.webUrl) || OcPage.WEB_APP }; };
+const ocOpts = (bg, code) => { let card = code || ''; try { if (!card) card = myCardCode(); } catch (e) { card = ''; } return { bg: bg === undefined ? ocBgOf() : bg, kind: CLIENT() ? 'client' : 'artist', card, webUrl: (S.info && S.info.webUrl) || OcPage.WEB_APP, shareUrl: (() => { const u = myProfile().ocUrl; return u ? shortOf(u) || u : ''; })() }; };
 async function ocHtml(style, bg) { const { data } = await ocBuild(false); return OcPage.render(data, style || ocStyleOf(), ocOpts(bg)); }
 // 底色選單：預設色塊＋自訂顏色
 function ocBgPicker(cur, act) {
@@ -2485,7 +2648,7 @@ function ocPanel() {
     <div class="ocstyles">${OcPage.STYLES.map((s) => `<button type="button" class="ocstyle ${st === s.id ? 'on' : ''}" data-act="ocStyle" data-v="${s.id}" aria-pressed="${st === s.id}">${OC_SWATCH[s.id]}<b>${s.name}</b><span>${s.desc}</span></button>`).join('')}</div>
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」會用樣式本身的顏色；文字和卡片顏色會依底色深淺自動調整。</span></div>
     <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocQr">QR code</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
-    ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
+    ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="customShort" data-url="${esc(p.ocUrl)}">自訂縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
       <span class="hint">${CLIENT() ? '存好資料卡後會自動更新網路上的網頁。名片代碼會附上設定的文字和網頁網址，圖片請對方到網頁上看。' : '存好資料卡後會自動更新網路上的網頁。對方用長代碼或短代碼匯入時，都會從這個網頁抓你的作品圖，依分類放進名冊的「作品集」（GIF 也會保留動畫）。'}</span></div>`
       : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`}
@@ -3664,6 +3827,41 @@ const A = {
       await commit(`已複製縮網址 ${r.short}`);
     } catch (e) { el.disabled = false; el.textContent = old; toast(e.message, 5000); }
   },
+  customShort: (el) => {
+    const long = el.dataset.url; if (!long) return;
+    const have = shortOf(long);
+    openModal(`<h2>自訂縮網址</h2>
+      <p class="hint" style="margin:6px 0 0">自己取一個好記的名字，例如 <span class="mono">is.gd/leihu_art</span>。名字是先搶先贏，已經有人用的就要換一個；做好之後<b>不能修改或刪除</b>，所以請想好再按。</p>
+      ${have ? `<p class="hint" style="margin:6px 0 0">目前的縮網址：<span class="mono">${esc(have)}</span>（舊的縮網址之後也還能用）</p>` : ''}
+      <form class="col mt" style="gap:10px">
+        <label class="f">名字（5–30 個英文字母、數字或底線）<span class="row" style="flex-wrap:nowrap;gap:4px;align-items:center"><span class="mono">https://is.gd/</span><input type="text" name="slug" maxlength="30" pattern="[A-Za-z0-9_]{5,30}" required autocomplete="off" spellcheck="false" placeholder="leihu_art"></span></label>
+        <span class="hint" data-slugmsg style="margin:0"></span>
+        <div class="warnpanel" style="padding:8px 12px;line-height:1.6">⚠ 自訂縮網址建立後<b>不能修改，也不能刪除</b>。按「建立並複製」前，請再確認一次拼字。</div>
+        <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">建立並複製</button></div>
+      </form>`, {
+      onOpen: (root) => {
+        const inp = root.querySelector('[name=slug]'), msg = root.querySelector('[data-slugmsg]');
+        inp.addEventListener('input', () => { const v = inp.value.replace(/[^A-Za-z0-9_]/g, ''); if (v !== inp.value) inp.value = v; msg.textContent = v.length && v.length < 5 ? I18N.L('至少要 5 個字') : v ? 'https://is.gd/' + v : ''; });
+        inp.focus();
+      },
+      onSubmit: async (fd) => {
+        const slug = String(fd.get('slug') || '').trim();
+        if (!/^[A-Za-z0-9_]{5,30}$/.test(slug)) { toast('名字要 5–30 個英文字母、數字或底線'); return false; }
+        if (!api.shorten) { toast('這個版本不支援縮網址'); return false; }
+        const btn = document.querySelector('#modal-root button[type=submit]'); if (btn) { btn.disabled = true; btn.textContent = I18N.L('建立中…'); }
+        const r = await api.shorten(long, slug).catch((e) => ({ ok: false, error: e.message }));
+        if (!r || !r.ok) { if (btn) { btn.disabled = false; btn.textContent = I18N.L('建立並複製'); } toast((r && r.error) || '縮網址失敗', 6000); return false; }
+        const map = Object.assign({}, S.db.settings.shortUrls || {}); delete map[long]; map[long] = r.short;
+        const keys = Object.keys(map); keys.slice(0, Math.max(0, keys.length - 10)).forEach((k) => delete map[k]);
+        S.db.settings.shortUrls = map; S.modal = null;
+        await api.copyText(r.short);
+        await commit(`已建立並複製 ${r.short}`);
+        // 作品集網頁：網頁上的「複製網址」也換成新的縮網址
+        const p = myProfile(); if (p.ocUrl === long) ocAutoPublish();
+      }
+    });
+  },
+  pullImages: async () => { const p = api.pullImages(true); render(); const x = await p; toast(x.status === 'ok' ? '圖片都下載好了' : IMG_MSG[x.status] || '下載圖片失敗', 6000); },
   copyPublicUrl: async () => { await api.copyText(S.db.settings.sync.url); toast('已複製公開網址'); },
   rmAccount: async (el) => {
     const used = S.db.commissions.some((c) => c.payments.some((p) => p.account === el.dataset.id));
@@ -3766,6 +3964,9 @@ const C = {
   reminderDays: async (el) => { S.db.settings.reminderDays = el.value.split(/[,，\s]+/).map(Number).filter((x) => Number.isFinite(x) && x >= 0); await commit('已儲存'); },
   freeRevisions: async (el) => { S.db.settings.freeRevisions = Math.max(0, Number(el.value) || 0); await commit('已儲存'); },
   commissionTypes: async (el) => { S.db.settings.commissionTypes = el.value.split(/[,，、]/).map((x) => x.trim()).filter(Boolean); await commit('已儲存'); },
+  ppPct: async (el) => { S.db.settings.paypal = Object.assign({}, M.paypalCfg(S.db.settings), { pct: Math.max(0, Number(el.value) || 0) }); await commit('已儲存'); },
+  ppConvPct: async (el) => { S.db.settings.paypal = Object.assign({}, M.paypalCfg(S.db.settings), { conv: Math.max(0, Number(el.value) || 0) }); await commit('已儲存'); },
+  ppFixed: async (el) => { const c = M.paypalCfg(S.db.settings); c.fixed[el.dataset.cur] = Math.max(0, Number(el.value) || 0); S.db.settings.paypal = c; await commit('已儲存'); },
   currencySel: async (el) => {
     if (el.value === '__c') { S.view.customCur = true; render(); const i = $('[data-chg=currency]'); if (i) { i.value = ''; i.focus(); } return; }
     S.db.settings.currency = el.value; await commit('已儲存');
@@ -3932,6 +4133,13 @@ window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; re
     if (JSON.stringify(db) === JSON.stringify(S.db)) return;
     if (S.modal) { S.pendingDb = db; return; }
     S.db = db; S.syncPreview = null; render();
+  });
+  // 手機版從雲端備份下載到圖片：畫面重畫一次讓圖片出來；雲端沒有圖片時提醒一次
+  window.addEventListener('al-images', (e) => {
+    const x = e.detail || {};
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!S.modal && !typing) render();
+    if (!x.running && x.status === 'nobackup' && !S.imgTipShown) { S.imgTipShown = true; toast(IMG_MSG.nobackup, 9000); }
   });
   api.onNav((r) => { location.hash = r.replace(/^#?/, '#'); if (/sync\/why/.test(r)) showSyncWhy(); });
   api.onSyncState((s) => { S.syncRunning = s.running; if (!S.modal) sideStatus(); });

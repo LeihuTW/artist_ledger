@@ -19,7 +19,8 @@ function doPost(e) {
     if (body.action === 'info') return out_(info_());
     if (body.action === 'ocImage') return out_(ocImage_(body));
     if (body.action === 'ocPage') return out_(ocPage_(body));
-    if (body.action === 'shorten') return out_(shorten_(body.url));
+    if (body.action === 'shorten') return out_(shorten_(body.url, body.custom));
+    if (body.action === 'rates') return out_(rates_());
     if (body.action === 'expand') return out_(expand_(body.url));
     var ss = ss_();
     var lock = LockService.getScriptLock();
@@ -32,7 +33,7 @@ function doPost(e) {
       (body.sheets || []).forEach(function (sh) { writeSheet_(ss, sh); });
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 12 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 13 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -75,7 +76,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 12, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 13, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -176,7 +177,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 12 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 13 };
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -403,11 +404,23 @@ function ocPage_(body) {
   return { ok: true, page: 1 };
 }
 // 縮網址：只縮這個腳本自己的網址（公開排單頁、設定網頁、作品集網頁）
-function shorten_(url) {
+function shorten_(url, custom) {
   url = String(url || '');
   var base = ScriptApp.getService().getUrl() || '';
   var mine = /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec(\?[A-Za-z0-9=&_.-]*)?$/.test(url);
   if (!mine && !(base && url.indexOf(base.replace(/\?.*$/, '')) === 0)) return { ok: false, error: '只能縮這個腳本的網址' };
+  // 自訂名稱（第 13 版起）：只用 is.gd，名字被用走就回報
+  if (custom) {
+    custom = String(custom);
+    if (!/^[A-Za-z0-9_]{5,30}$/.test(custom)) return { ok: false, error: '自訂名稱要 5–30 個英文字母、數字或底線' };
+    try {
+      var rc = UrlFetchApp.fetch('https://is.gd/create.php?format=json&url=' + encodeURIComponent(url) + '&shorturl=' + encodeURIComponent(custom), { muteHttpExceptions: true });
+      var jc = JSON.parse(rc.getContentText());
+      if (jc && jc.shorturl) return { ok: true, short: jc.shorturl };
+      var msg = String((jc && jc.errormessage) || '');
+      return { ok: false, error: /already exists|taken|in use/i.test(msg) ? '這個名字已經有人用了，換一個試試' : '這個名字不能用：' + msg };
+    } catch (e) { return { ok: false, error: '縮網址服務暫時連不上，請稍後再試' }; }
+  }
   try {
     var r = UrlFetchApp.fetch('https://is.gd/create.php?format=json&url=' + encodeURIComponent(url), { muteHttpExceptions: true });
     var j = JSON.parse(r.getContentText());
@@ -419,6 +432,23 @@ function shorten_(url) {
     if (t.getResponseCode() === 200 && /^https:\/\/tinyurl\.com\/[A-Za-z0-9]+$/.test(s)) return { ok: true, short: s };
   } catch (e) { /* 都失敗 */ }
   return { ok: false, error: '縮網址服務暫時連不上，請稍後再試' };
+}
+
+// 臺灣銀行牌告匯率（第 13 版起；手機網頁版不能直接抓，由腳本代抓）
+function rates_() {
+  try {
+    var r = UrlFetchApp.fetch('https://rate.bot.com.tw/xrt/fltxt/0/day', { muteHttpExceptions: true });
+    var out = {};
+    String(r.getContentText('UTF-8') || '').split(/\r?\n/).forEach(function (line) {
+      var t = line.trim().split(/\s+/), code = String(t[0] || '').replace(/[^A-Z]/g, ''), b = t.indexOf('本行買入'), s = t.indexOf('本行賣出');
+      if (!/^[A-Z]{3}$/.test(code) || b < 0 || s < 0) return;
+      var n = function (v) { var x = Number(v); return x > 0 ? x : 0; };
+      out[code] = { cashBuy: n(t[b + 1]), spotBuy: n(t[b + 2]), cashSell: n(t[s + 1]), spotSell: n(t[s + 2]) };
+    });
+    if (!out.USD) return { ok: false, error: '臺灣銀行匯率暫時抓不到' };
+    var cd = String((r.getHeaders() || {})['Content-Disposition'] || ''), m = cd.match(/@(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/);
+    return { ok: true, rates: out, at: m ? m[1] + '-' + m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5] : Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm') };
+  } catch (e) { return { ok: false, error: '臺灣銀行匯率暫時抓不到' }; }
 }
 
 // raw=1：給繪師委託帳本匯入名片代碼時取圖（網頁本來就公開，只是改成 JSON 讓程式讀得到）

@@ -40,6 +40,8 @@ function buildData(db, now) {
     artist: set.artistName || '繪師',
     status: set.sync.statusText || '',
     contact: pp.contact || '',
+    // 網頁上的「複製網址」：有縮網址就放縮網址
+    share: /^https:\/\//.test(String((set.shortUrls || {})[set.sync && set.sync.url] || (set.sync && set.sync.url) || '')) ? String((set.shortUrls || {})[set.sync.url] || set.sync.url) : '',
     note: pp.note || '',
     view: pp.view === 'board' ? 'board' : 'list',
     updated: `${M.fmtDate(n).replace(/-/g, '/')} ${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`,
@@ -141,6 +143,7 @@ h2 em{font-style:normal;font-size:13px;background:#fff;border:1px solid #E6E1D7;
 .empty{color:#5E5A53;text-align:center;padding:40px}
 footer{margin-top:28px;padding-top:16px;border-top:1px solid #DDD8CE;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:14px;color:#5E5A53}
 [hidden]{display:none!important}
+.share{margin-top:24px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px;color:#5E5A53}.share input{flex:1 1 220px;min-width:0;font:13px Consolas,monospace;padding:9px 12px;border:1px solid #D6D0C4;border-radius:10px;background:#fff;color:#1F1D1A}.share button{font:inherit;font-weight:700;height:40px;padding:0 16px;border-radius:10px;border:0;background:#2F5D57;color:#fff;cursor:pointer}
 @media(max-width:560px){.wrap{padding:28px 14px 40px}.stats b{font-size:22px}}
 </style></head>
 <body><div class="wrap">
@@ -151,9 +154,11 @@ ${d.note ? `<div class="note-top">${esc(d.note)}</div>` : ''}
 <div class="tabs" role="group" aria-label="檢視方式"><button type="button" data-v="list" aria-pressed="${d.view === 'list'}">清單</button><button type="button" data-v="board" aria-pressed="${d.view === 'board'}">看板</button></div>
 <div id="v-list"${d.view === 'list' ? '' : ' hidden'}>${list}</div>
 <div id="v-board"${d.view === 'board' ? '' : ' hidden'}>${board}</div>
+${d.share ? `<div class="share"><span>分享這個排單</span><input id="sh-url" readonly value="${esc0(d.share)}" aria-label="排單網址" onclick="this.select()"><button type="button" id="sh-copy">複製網址</button></div>` : ''}
 <footer><span>${d.contact ? `委託洽詢：${esc(d.contact)}` : ''}</span><span>只顯示暱稱與進度，不公開金額與個人資料</span></footer>
 </div>
 <script>
+(function(){var c=document.getElementById('sh-copy'),f=document.getElementById('sh-url');if(!c)return;c.addEventListener('click',function(){var t=c.textContent,d=function(){c.textContent='\u2713';setTimeout(function(){c.textContent=t;},2000);};var old=function(){f.focus();f.select();try{if(document.execCommand('copy'))d();}catch(e){}};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(f.value).then(d,old);else old();});})();
 document.querySelectorAll('.tabs button').forEach(function(b){b.addEventListener('click',function(){
   var v=b.getAttribute('data-v');
   document.querySelectorAll('.tabs button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});

@@ -70,6 +70,9 @@ c.addEventListener('click',function(){
 })();</script>`;
 }
 const PROTO = 'artistledger://';
+// 網頁上的「複製網址」：有縮網址就放縮網址
+const SHARE_JS = `<script>(function(){var c=document.getElementById('sh-copy'),f=document.getElementById('sh-url');if(!c)return;c.addEventListener('click',function(){var d=function(){c.textContent='已複製 ✓';setTimeout(function(){c.textContent='複製網址';},2000);};var old=function(){f.focus();f.select();try{if(document.execCommand('copy'))d();else c.textContent='請長按網址複製';}catch(e){c.textContent='請長按網址複製';}};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(f.value).then(d,old);else old();});})();</script>`;
+const shareBlock = (u) => `<section class="shr" aria-label="分享這個網頁"><div class="shr-t">分享這個網頁</div><div class="cc-row"><input class="cc-code" id="sh-url" readonly value="${h(u)}" aria-label="網頁網址" onclick="this.select()"><button type="button" class="cc-btn" id="sh-copy">複製網址</button></div></section>${SHARE_JS}`;
 const REC_JS = `<script>(function(){document.querySelectorAll('.rc-veil').forEach(function(v){v.addEventListener('click',function(){var b=v.parentNode;b.classList.remove('nsfw');v.remove();});});var m=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);document.querySelectorAll('.rc').forEach(function(a){var o=a.querySelector('.rc-open'),c=a.querySelector('.rc-copy'),f=a.querySelector('.cc-code');if(o&&m){o.href=o.getAttribute('data-web');o.target='_blank';o.rel='noopener';}
 if(c)c.addEventListener('click',function(){var d=function(){c.textContent='已複製 ✓';setTimeout(function(){c.textContent='複製代碼';},2000);};var old=function(){f.focus();f.select();try{if(document.execCommand('copy'))d();}catch(e){}};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(f.value).then(d,old);else old();});});})();</script>`;
 const LITE_JS = `<script>(function(){function f(){var id=location.hash.slice(1),i=id&&document.querySelector('img[data-z="'+id+'"]');if(i&&!i.src){var s=document.querySelector('a.zoom[href="#'+id+'"] img');if(s)i.src=s.src;}}window.addEventListener('hashchange',f);f();})();</script>`;
@@ -150,7 +153,7 @@ function render(data, style, opts) {
   const cc = !code ? '' : opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
   if (opts.static) body = body.replace(/ loading="lazy"/g, '');
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${code ? `<meta name="alcard" content="${h(code)}">` : ''}${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
-<body class="s-${style}">${gate}${body}${cc}${recHtml}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+<body class="s-${style}">${gate}${body}${cc}${recHtml}${!opts.static && okUrl(opts.shareUrl) ? shareBlock(okUrl(opts.shareUrl)) : ''}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
 }
 
 // 每個樣式的預設配色；使用者選了底色時，文字、卡片、框線顏色依底色深淺自動算
@@ -216,6 +219,7 @@ h2{letter-spacing:-.005em}
 .meta span{font-size:13px;padding:3px 12px;border-radius:999px;border:1px solid var(--line);background:var(--chip);color:var(--muted)}
 .meta .st{color:var(--onac);background:var(--ac);border-color:var(--ac);font-weight:700}
 .cc{max-width:720px;margin:48px auto 0;padding:0 20px}
+.shr{max-width:520px;margin:36px auto 0;padding:0 20px;text-align:center}.shr-t{font-size:13px;color:var(--muted);margin-bottom:6px}
 .cc-in{border:1px solid var(--line);background:var(--card);border-radius:18px;padding:22px 22px 18px;text-align:center}
 .cc-t{margin:6px 0 14px;font-size:17px;font-weight:700;text-wrap:balance}
 .cc-row{display:flex;gap:8px}

@@ -5,11 +5,12 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.7.3';
+const VERSION = '1.7.4';
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
 let idb = null;
+let fxCache = null;
 function openIdb() {
   if (idb) return Promise.resolve(idb);
   return new Promise((resolve, reject) => {
@@ -140,7 +141,53 @@ async function runCloud(book) {
   // 其他裝置新增或改了委託：拉回來之後也更新 Google 表格與公開排單
   const nd = st.dbs[book];
   if (result.ok && !result.casesOnly && before !== sig(nd) && nd.settings.sync.auto && nd.settings.sync.url) scheduleSheets(book, 5000);
+  if (result.ok && !result.casesOnly) setTimeout(() => pullImages(false), 500);
   return result;
+}
+
+// ───────── 從 Google 雲端備份下載圖片 ─────────
+// 同步只帶文字；圖片在電腦開了「備份到 Google 雲端」後會放在「ArtistLedger 備份」資料夾（路徑和帳本裡的一樣），
+// 手機缺哪張就去那裡拿（用同步的同一個 Apps Script：driveList／driveGet），下載後存在這支手機裡
+const NO_IMG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" fill="#8a8a8a" fill-opacity=".18"/><path d="M84 96h72v52H84z" fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linejoin="round"/><circle cx="104" cy="114" r="7" fill="#8a8a8a"/><path d="M88 144l22-20 14 12 12-10 18 18" fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linejoin="round"/></svg>');
+const IMG_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
+const imgState = { running: false, listAt: 0, list: null, status: '', missing: 0, got: 0 };
+async function pullImages(force) {
+  const conf = cloudConf();
+  if (!conf.url || imgState.running) return imgState;
+  const missing = [...new Set(M.BOOKS.flatMap((b) => M.allFileRefs(st.dbs[b])))].filter((r) => IMG_RE.test(r) && !st.urls.has(r));
+  imgState.missing = missing.length;
+  if (!missing.length) { imgState.status = 'ok'; return imgState; }
+  imgState.running = true;
+  const call = async (b) => { const j = await postScript(conf.url, Object.assign({ token: conf.token }, b)); if (j.ok === false && j.error) throw new Error(j.error); return j; };
+  try {
+    if (force || !imgState.list || Date.now() - imgState.listAt > 10 * 60 * 1000) {
+      const l = await call({ action: 'driveList' });
+      imgState.list = new Map((l.files || []).map((f) => [f.path, f])); imgState.listAt = Date.now();
+    }
+    const todo = missing.map((r) => imgState.list.get(r)).filter((f) => f && f.size > 0 && f.size <= 30e6);
+    imgState.status = todo.length ? 'loading' : ([...imgState.list.keys()].some((k) => /^files\//.test(k)) ? 'notyet' : 'nobackup');
+    let n = 0;
+    for (const f of todo) {
+      const parts = [];
+      for (let off = 0; off < f.size; off += DRIVE_CHUNK) {
+        const r = await call({ action: 'driveGet', id: f.id, offset: off, length: Math.min(DRIVE_CHUNK, f.size - off) });
+        parts.push(b64ToBlob(r.data || '', 'application/octet-stream'));
+      }
+      const ext = (f.path.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+      const blob = new Blob(parts, { type: MIME[ext.toLowerCase()] || 'image/png' });
+      const name = f.path.split('/').pop().replace(/^[0-9a-f]{8}_/, '');
+      await fileSet(f.path, { blob, name, size: blob.size, type: blob.type });
+      st.urls.set(f.path, URL.createObjectURL(blob));
+      imgState.got++; n++;
+      if (n % 3 === 0) window.dispatchEvent(new CustomEvent('al-images', { detail: Object.assign({}, imgState) }));
+    }
+    imgState.missing = missing.length - n;
+    if (imgState.status === 'loading') imgState.status = imgState.missing ? 'notyet' : 'ok';
+  } catch (e) { imgState.status = 'error'; imgState.error = e.message; }
+  imgState.running = false;
+  window.dispatchEvent(new CustomEvent('al-images', { detail: Object.assign({}, imgState) }));
+  return imgState;
 }
 let cloudTimer = null;
 function scheduleCloud() {
@@ -296,7 +343,10 @@ window.api = {
     el.style.zoom = on ? String(n) : '';
     if (on) el.style.setProperty('--vh', `calc(1vh / ${n})`); else el.style.removeProperty('--vh');
   },
-  fileUrl: (rel) => st.urls.get(rel) || 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+  // 還沒下載的圖片：先放「圖片在電腦上」的灰底小圖
+  fileUrl: (rel) => st.urls.get(rel) || NO_IMG,
+  pullImages: (force) => pullImages(!!force),
+  imageState: () => Object.assign({}, imgState),
   pathsOf: (files) => Array.from(files || []),
   importFiles: async (files, kind) => { const out = []; for (const f of (files || []).slice(0, 200)) if (f instanceof Blob) out.push(await importOne(f, kind)); return out; },
   pickFiles: async (kind, opts) => { const files = await pick(opts); const out = []; for (const f of files) out.push(await importOne(f, kind)); return out; },
@@ -432,10 +482,26 @@ window.api = {
     try { const j = await postScript(conf.url, Object.assign({ token: conf.token }, body)); if (j.ok === false) return j; return Object.assign({ ok: true, base: conf.url }, j); } catch (e) { return { ok: false, error: e.message }; }
   },
   // 縮網址：手機版由自己的同步腳本代為產生（瀏覽器不能直接呼叫縮網址服務）
-  shorten: async (url) => {
+  shorten: async (url, custom) => {
     const conf = cloudConf(), u = conf.url || ((cur().settings || {}).sync || {}).url;
     if (!u) return { ok: false, error: '要先設定同步，才能產生縮網址' };
-    try { const j = await postScript(u, { token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'shorten', url }); return j && j.short ? { ok: true, short: j.short } : { ok: false, error: (j && j.error) || '縮網址失敗' }; } catch (e) { return { ok: false, error: e.message }; }
+    if (custom && !/^[A-Za-z0-9_]{5,30}$/.test(custom)) return { ok: false, error: '自訂名稱要 5–30 個英文字母、數字或底線' };
+    try {
+      const j = await postScript(u, Object.assign({ token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'shorten', url }, custom ? { custom } : {}));
+      if (j && j.short && custom && j.short.toLowerCase() !== ('https://is.gd/' + custom).toLowerCase()) return { ok: false, error: '同步腳本是舊版，不能自訂名稱。請更新同步腳本後再試' };
+      return j && j.short ? { ok: true, short: j.short } : { ok: false, error: (j && j.error) || '縮網址失敗' };
+    } catch (e) { return { ok: false, error: e.message }; }
+  },
+  // 臺灣銀行匯率：瀏覽器不能直接抓，請自己的同步腳本代抓（第 13 版起）
+  fxRates: async (force) => {
+    if (!force && fxCache && Date.now() - fxCache.ts < 600000) return fxCache.r;
+    const conf = cloudConf(), u = conf.url || ((cur().settings || {}).sync || {}).url;
+    if (!u) return { ok: false, error: '手機版要先設定同步，才能抓臺灣銀行匯率；也可以自己填匯率' };
+    try {
+      const j = await postScript(u, { token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'rates' });
+      if (j && j.rates && j.rates.USD) { fxCache = { ts: Date.now(), r: { ok: true, rates: j.rates, at: j.at || '' } }; return fxCache.r; }
+      return { ok: false, error: (j && j.error) || '同步腳本是舊版，抓不到匯率。請更新同步腳本，或自己填匯率' };
+    } catch (e) { return { ok: false, error: e.message }; }
   },
   ocFetchImage: async (url, name) => {
     if (!/^https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]+(=[a-z0-9-]+)?$/.test(String(url || ''))) return null;

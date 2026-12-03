@@ -214,7 +214,8 @@ function normCommission(c, s) {
     milestones: arr(c.milestones),
     payments: arr(c.payments).map((p) => Object.assign({ source: '', account: '', payer: '', note: '', extra: false }, p)),
     revisions: arr(c.revisions),
-    refs: arr(c.refs), refItems: arr(c.refItems), finals: arr(c.finals), sourceFiles: arr(c.sourceFiles), thread: arr(c.thread)
+    refs: arr(c.refs), refItems: arr(c.refItems), finals: arr(c.finals), sourceFiles: arr(c.sourceFiles), thread: arr(c.thread),
+    collab: arr(c.collab)
   });
 }
 
@@ -503,11 +504,47 @@ function mergeDbs(local, remote) {
   return normalizeDb(out);
 }
 
+// ───────── 外幣與 PayPal 手續費 ─────────
+// 外幣金額換成新台幣：匯率用臺灣銀行牌告（每 1 單位外幣幾元新台幣）
+const FX_CURS = ['USD', 'JPY', 'CNY'];
+const FX_NAMES = { TWD: '新台幣', USD: '美元', JPY: '日幣', CNY: '人民幣' };
+// 匯率種類：收外幣換台幣＝銀行買入；付外幣（買外幣）＝銀行賣出
+const FX_KINDS = [['spotBuy', '即期買入'], ['spotSell', '即期賣出'], ['cashBuy', '現金買入'], ['cashSell', '現金賣出']];
+// 臺灣銀行 https://rate.bot.com.tw/xrt/fltxt/0/day 的純文字：每行「幣別 本行買入 現金 即期 遠期… 本行賣出 現金 即期 遠期…」
+function parseBotRates(text) {
+  const out = {};
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const t = line.trim().split(/\s+/);
+    const code = (t[0] || '').replace(/[^A-Z]/g, '');
+    const b = t.indexOf('本行買入'), s = t.indexOf('本行賣出');
+    if (!/^[A-Z]{3}$/.test(code) || b < 0 || s < 0) continue;
+    const n = (v) => { const x = Number(v); return x > 0 ? x : 0; };
+    out[code] = { cashBuy: n(t[b + 1]), spotBuy: n(t[b + 2]), cashSell: n(t[s + 1]), spotSell: n(t[s + 2]) };
+  }
+  return out;
+}
+// PayPal 商家收款（跨境）：4.4% ＋ 固定費（依幣別）；收到後換成台幣再加 4% 匯差。數字取自 PayPal 台灣商家費用頁（2026-05-28 更新），設定裡可以改
+const PAYPAL_DEFAULT = { pct: 4.4, conv: 4, fixed: { USD: 0.3, JPY: 40, CNY: 0, TWD: 10 } };
+function paypalCfg(s) {
+  const c = (s && s.paypal) || {};
+  const fx = Object.assign({}, PAYPAL_DEFAULT.fixed, c.fixed || {});
+  return { pct: c.pct == null ? PAYPAL_DEFAULT.pct : Number(c.pct) || 0, conv: c.conv == null ? PAYPAL_DEFAULT.conv : Number(c.conv) || 0, fixed: fx };
+}
+// 回傳手續費（同幣別）：amount 是對方付的金額
+function paypalFee(amount, cur, cfg) {
+  const a = Number(amount) || 0; if (a <= 0) return 0;
+  return Math.round((a * cfg.pct / 100 + (Number(cfg.fixed[cur || 'TWD']) || 0)) * 100) / 100;
+}
+const isPaypal = (m) => /paypal/i.test(String(m || ''));
+// 合委：c.collab＝[{ id, name, amount, note }]，amount 是分給對方的金額；自己的部分＝總額扣掉分出去的
+function collabOut(c) { return (Array.isArray(c.collab) ? c.collab : []).reduce((a, x) => a + (Number(x.amount) || 0), 0); }
+
 const API = {
   BOOKS, CLIENT_STAGES, CLIENT_TERMS, swapTerms, stampChanges, syncPayload, mergeDbs, DEVICE_SETTINGS,
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
   stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
-  clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs
+  clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs,
+  FX_CURS, FX_NAMES, FX_KINDS, parseBotRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Model = API;
 })();
