@@ -1470,8 +1470,8 @@ function vSettings() {
         <div class="f">款項來源選項<span class="hint" style="margin:0">點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('paySources', set.paySources, '新增來源')}</div>
         ${CLIENT() ? '' : (() => { const pc = M.paypalCfg(set); return `<div class="f"><span>PayPal 手續費（收款方式是 PayPal 時會幫你算）</span>
           <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f" style="width:110px">費率 %<input type="number" min="0" step="0.01" data-chg="ppPct" value="${pc.pct}"></label><label class="f" style="width:110px">換匯匯差 %<input type="number" min="0" step="0.01" data-chg="ppConvPct" value="${pc.conv}"></label>
-          ${['USD', 'JPY', 'CNY', 'TWD'].map((c) => `<label class="f" style="width:110px">固定費 ${FX_SYM[c]}<input type="number" min="0" step="0.01" data-chg="ppFixed" data-cur="${c}" value="${pc.fixed[c] || 0}"></label>`).join('')}</div>
-          <span class="hint" style="margin:0">預設是 PayPal 台灣商家跨境收款：4.4% ＋ 固定費（US$0.30、¥40、NT$10），收到後換成台幣再扣約 4% 匯差（2026-05-28 公布）。人民幣 PayPal 沒有公布固定費，需要的話自己填。</span></div>`; })()}
+          ${[...M.FX_CURS, 'TWD'].map((c) => `<label class="f" style="width:110px">固定費 ${FX_SYM[c]}<input type="number" min="0" step="0.01" data-chg="ppFixed" data-cur="${c}" value="${pc.fixed[c] || 0}"></label>`).join('')}</div>
+          <span class="hint" style="margin:0">預設是 PayPal 台灣商家跨境收款：4.4% ＋ 固定費（US$0.30、¥40、€0.35、£0.20、NT$10），收到後換成台幣再扣約 4% 匯差（2026-05-28 公布）。人民幣 PayPal 沒有公布固定費，需要的話自己填。</span></div>`; })()}
         <div class="f">款項項目選項<span class="hint" style="margin:0">記一筆時可以直接點選。小費、修圖費、加購、急件費、修改加價會自動算成「額外加收」，加到總額。</span>${chipEditor('payLabels', set.payLabels, '新增項目')}</div>
       </section>
       <section class="panel col" style="gap:4px">
@@ -1599,7 +1599,7 @@ function alertBox(msg, detail) {
 }
 function confirmBox(msg, detail, okText = '確定') {
   return new Promise((resolve) => {
-    openModal(`<h2>${escT(msg)}</h2>${detail ? `<p class="sub" style="line-height:1.7">${escT(detail)}</p>` : ''}
+    openModal(`<h2>${escT(msg)}</h2>${detail ? `<p class="sub" style="line-height:1.7;white-space:pre-line">${escT(detail)}</p>` : ''}
       <form><div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">${escT(okText)}</button></div></form>`,
     { onSubmit: () => { resolve(true); }, onClose: () => resolve(false) });
   });
@@ -1859,7 +1859,7 @@ function collabPanel(c, price) {
     </tbody></table>${out > price ? '<div class="hint badc">其他人分攤的合計比總價還多，請檢查金額。</div>' : ''}</div>`;
 }
 // ───────── 外幣換算（臺灣銀行牌告）與 PayPal 手續費 ─────────
-const FX_SYM = { TWD: 'NT$', USD: 'US$', JPY: '¥', CNY: 'CN¥' };
+const FX_SYM = { TWD: 'NT$', USD: 'US$', JPY: '¥', CNY: 'CN¥', EUR: '€', GBP: '£' };
 const fxNum = (n, cur) => (cur === 'JPY' ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fxMoney = (n, cur) => `${FX_SYM[cur] || cur} ${fxNum(n, cur)}`;
 // 收付款清單上的小字：外幣原額、匯率、手續費
@@ -2529,12 +2529,16 @@ async function ocEditorClick(root, e) {
 }
 
 // 做網頁用的資料；pub=true 時把圖片上傳到雲端硬碟（設成公開）換成網址
-async function ocBuild(pub, onStep) {
+async function ocBuild(pub, onStep, ov) {
   await ensureAvMini().catch(() => '');
   const p = myProfile(), sets = OcPage.cleanSets(p.oc);
+  // 完整版型（個人連結頁）的區塊；ov＝編輯中的草稿（預覽用）
+  const full = ov ? true : p.ocLayout === 'full';
+  const lks = !full ? [] : OcPage.cleanBlocks(ov ? ov.links : linkBlocksOf(p), CLIENT() ? 'client' : 'artist');
   const urls = {};
   const recList = CLIENT() ? myRecs(p) : [];
   const all = []; if (p.avatar && p.avatar.file) all.push('avatar'); recList.forEach((r) => all.push(r.f.file)); sets.forEach((s) => { if (s.image) all.push(s.image.file); s.extras.forEach((x) => { if (x.kind === 'image') all.push(x.image.file); }); });
+  lks.forEach((b) => { if (!b.hidden) (b.items || []).forEach((x) => { if (x.image) all.push(x.image.file); }); });
   // 發布的網頁連同圖片要在 2MB 內（同步腳本的上限），依張數分配每張大小；頭像另外很小
   // GIF：放得下就原檔放進網頁（保留動畫），太大的才變成靜態 JPEG
   // 同步腳本第 12 版起網頁上限 20MB（第 11 版 9MB、更舊 2MB），GIF 才放得進去
@@ -2581,7 +2585,9 @@ async function ocBuild(pub, onStep) {
   }
   const recs = [];
   for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw || !!r.f.nsfw });
-  return { data: { recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big: huge, max: LIM.max };
+  const links = [];
+  for (const b of lks) links.push(b.hidden ? b : await linkResolve(b, p, src));
+  return { data: { links, wide: ov ? ov.wide : (p.linkWide || 'two'), recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big: huge, max: LIM.max };
 }
 const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
 // 資料卡或網頁樣式改了：已經發布過的網頁自動更新（沒網路或腳本有問題時只跳提示）
@@ -2620,7 +2626,28 @@ const ocStyleOf = () => myProfile().ocStyle || 'gallery';
 const ocBgOf = () => OcPage.okHex(myProfile().ocBg);
 // 網頁附上名片代碼；代碼產生失敗（例如資料卡還沒填）就不附
 const ocOpts = (bg, code) => { let card = code || ''; try { if (!card) card = myCardCode(); } catch (e) { card = ''; } return { bg: bg === undefined ? ocBgOf() : bg, kind: CLIENT() ? 'client' : 'artist', card, webUrl: (S.info && S.info.webUrl) || OcPage.WEB_APP, shareUrl: (() => { const u = myProfile().ocUrl; return u ? shortOf(u) || u : ''; })() }; };
-async function ocHtml(style, bg) { const { data } = await ocBuild(false); return OcPage.render(data, style || ocStyleOf(), ocOpts(bg)); }
+async function ocHtml(style, bg) { const { data } = await ocBuild(false); return ocRender(data, ocOpts(bg), style); }
+// 簡易版型＝原本的作品集／設定網頁；完整版型＝個人連結頁
+const ocLayoutOf = () => (myProfile().ocLayout === 'full' ? 'full' : 'simple');
+const ocRender = (data, opts, style) => (ocLayoutOf() === 'full' ? OcPage.renderLinks(data, opts) : OcPage.render(data, style || ocStyleOf(), opts));
+const linkBlocksOf = (p) => (Array.isArray(p.links) && p.links.length ? p.links : OcPage.defaultBlocks(CLIENT() ? 'client' : 'artist', p));
+// 自動區塊：從帳本算出要顯示的內容；圖片換成網址
+async function linkResolve(b, p, src) {
+  const o = Object.assign({}, b);
+  if (b.type === 'status') {
+    const db = S.db; let work = 0, queue = 0;
+    for (const c of db.commissions) { if (!M.isWorking(db, c)) continue; if (M.stageOf(db, c).group === 'work') work++; else queue++; }
+    Object.assign(o, { open: p.openStatus || '', work, queue, url: p.queueUrl || '' });
+  }
+  if (b.type === 'price') {
+    const all = S.db.settings.priceTemplates || [];
+    const pick = b.ids && b.ids.length ? b.ids.map((id) => all.find((t) => t.id === id)).filter(Boolean) : all.slice(0, 3);
+    o.items = pick.map((t) => ({ name: t.name || t.type || '方案', spec: t.spec || '', price: t.price ? money(t.price) : '另議' }));
+    o.url = p.priceUrl || '';
+  }
+  if (b.type === 'cards') o.items = await Promise.all((b.items || []).map(async (x) => Object.assign({}, x, { img: x.image ? await src(x.image.file) : '' })));
+  return o;
+}
 // 底色選單：預設色塊＋自訂顏色
 function ocBgPicker(cur, act) {
   const sw = OcPage.BG_PRESETS.map((b) => `<button type="button" class="ocbg ${cur === b.v ? 'on' : ''}" ${act}="${b.v}" aria-pressed="${cur === b.v}" title="${escT(b.name)}" aria-label="${escT(b.name)}" style="${b.v ? `background:${b.v}` : ''}">${b.v ? '' : '<span>預設</span>'}</button>`).join('');
@@ -2657,28 +2684,184 @@ const OC_SWATCH = {
   magazine: '<span class="sw sw-m"><i></i><b></b><i></i></span>'
 };
 function ocPanel() {
-  const p = myProfile(), sets = OcPage.cleanSets(p.oc), st = ocStyleOf(), W = OCW();
+  const p = myProfile(), sets = OcPage.cleanSets(p.oc), st = ocStyleOf(), W = OCW(), lay = ocLayoutOf();
+  const nb = OcPage.cleanBlocks(linkBlocksOf(p), CLIENT() ? 'client' : 'artist').filter((b) => !b.hidden).length;
   return `<section class="panel col mt">
     <div class="between"><h2>我的${W.page}</h2><button class="btn" data-act="cardEdit">${sets.length ? W.edit : W.addBtn}</button></div>
-    ${!sets.length ? (CLIENT() ? `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以加入最多 ${OC_MAX} 組設定（設定名、設定圖、補充資訊），做成一頁網頁分享給繪師；對方也能把設定直接匯入名冊。</p>`
+    <div class="f"><span>版型</span><div class="seg oclay" role="group" aria-label="版型">${OcPage.LAYOUTS.map((l) => `<button type="button" class="${lay === l.id ? 'on' : ''}" data-act="ocLayout" data-v="${l.id}" aria-pressed="${lay === l.id}">${l.name}</button>`).join('')}</div>
+      <span class="hint">${lay === 'full' ? '完整：個人連結頁，用區塊整合委託狀態、委託表單、價目、商店、贊助和作品集，同一個網址。' : `簡易：原本的${W.page}，三種樣式可選。`}</span></div>
+    ${lay === 'full' ? `
+    <div class="between lkpanel"><p class="hint" style="margin:0">目前有 ${nb} 個顯示中的區塊。可以拖曳排序、暫時隱藏，委託狀態、價目表和${W.set}會從帳本自動帶入。</p><button class="btn pri" data-act="linkEdit">編輯區塊</button></div>
+    <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」用米白；文字和卡片顏色會依底色深淺自動調整。</span></div>
+    ${ocActions(p)}` : !sets.length ? (CLIENT() ? `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以加入最多 ${OC_MAX} 組設定（設定名、設定圖、補充資訊），做成一頁網頁分享給繪師；對方也能把設定直接匯入名冊。</p>`
       : `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以依分類加入最多 ${OC_MAX} 組作品集（分類名稱、代表作品、更多作品），做成作品集網頁分享給委託人；網頁上也會顯示你的 TAG 和名片代碼。</p>`) : `
     <p class="hint" style="margin:0">把 ${sets.length} 組${W.set}做成一頁網頁。選一個樣式，可以先預覽，再匯出成網頁檔或發布到網路。</p>
     <div class="ocstyles">${OcPage.STYLES.map((s) => `<button type="button" class="ocstyle ${st === s.id ? 'on' : ''}" data-act="ocStyle" data-v="${s.id}" aria-pressed="${st === s.id}">${OC_SWATCH[s.id]}<b>${s.name}</b><span>${s.desc}</span></button>`).join('')}</div>
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」會用樣式本身的顏色；文字和卡片顏色會依底色深淺自動調整。</span></div>
-    <div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocQr">QR code</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
+    ${ocActions(p)}`}
+  </section>`;
+}
+// 預覽、匯出、發布按鈕＋公開網址（兩種版型共用）
+function ocActions(p) {
+  const W = OCW();
+  return `<div class="row"><button class="btn pri" data-act="ocPreview">預覽網頁</button><button class="btn" data-act="ocOpen">在瀏覽器打開</button><button class="btn" data-act="ocExport">匯出網頁檔</button><button class="btn" data-act="ocSaveAs" data-kind="pdf" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'pdf' ? '產生中…' : '下載 PDF'}</button><button class="btn" data-act="ocSaveAs" data-kind="png" ${S.ocSaving ? 'disabled' : ''}>${S.ocSaving === 'png' ? '產生中…' : '下載 PNG'}</button><button class="btn" data-act="ocQr">QR code</button><button class="btn" data-act="ocPublish" ${S.ocBusy ? 'disabled' : ''}>${S.ocBusy ? escT(S.ocBusy) : p.ocUrl ? '更新網路上的網頁' : '發布到網路'}</button></div>
     ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="customShort" data-url="${esc(p.ocUrl)}">自訂縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
       <span class="hint">${CLIENT() ? '存好資料卡後會自動更新網路上的網頁。名片代碼會附上設定的文字和網頁網址，圖片請對方到網頁上看。' : '存好資料卡後會自動更新網路上的網頁。對方用長代碼或短代碼匯入時，都會從這個網頁抓你的作品圖，依分類放進名冊的「作品集」（GIF 也會保留動畫）。'}</span></div>`
-      : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`}
-  </section>`;
+      : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`;
+}
+// ───────── 完整版型：區塊編輯器（左邊區塊清單，右邊即時預覽） ─────────
+const LK_INFO = (t) => OcPage.BLOCKS.find((b) => b.id === t) || { name: t, icon: '▫' };
+const lkFixUrl = (u) => { u = String(u || '').trim(); return !u || /^https?:\/\//i.test(u) ? u : 'https://' + u.replace(/^\/+/, ''); };
+function lkSummary(b) {
+  const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+  const p = myProfile();
+  switch (b.type) {
+    case 'note': case 'heading': return b.text ? esc(cut(b.text, 28)) : '（還沒填）';
+    case 'status': return `${p.openStatus ? esc(p.openStatus) : '接單狀態未設定'}・${b.cap ? `名額 ${b.cap}` : '不顯示名額'}`;
+    case 'buttons': { const l = (b.items || []).map((x) => x.label).filter(Boolean); return l.length ? esc(cut(l.join('、'), 32)) : '（還沒有按鈕）'; }
+    case 'cards': { const l = (b.items || []).map((x) => x.title).filter(Boolean); return `${{ two: '兩欄', one: '一欄', wide: '橫向' }[b.layout || 'two']}・${l.length ? esc(cut(l.join('、'), 26)) : '還沒有卡片'}`; }
+    case 'price': { const all = S.db.settings.priceTemplates || []; if (!all.length) return '還沒有價目表方案'; const l = (b.ids && b.ids.length ? b.ids.map((id) => all.find((t) => t.id === id)).filter(Boolean) : all.slice(0, 3)).map((t) => t.name); return esc(cut(l.join('、'), 32)); }
+    case 'works': { const n = OcPage.cleanSets(p.oc).length; return n ? `${n} 組${OCW().set}` : `還沒有${OCW().set}（在「編輯資料卡」加入）`; }
+    case 'card': return '對方一鍵把你加進名冊';
+    default: return '';
+  }
+}
+function lkForm(b) {
+  const i = (f, v, ph, max) => `<input type="text" data-lkf="${f}" value="${esc(v || '')}" placeholder="${ph || ''}" maxlength="${max || 80}">`;
+  const it = (j, f, v, ph, max) => `<input type="text" data-lki="${j}" data-lkf="${f}" value="${esc(v || '')}" placeholder="${ph || ''}" maxlength="${max || 80}">`;
+  switch (b.type) {
+    case 'note': return `<label class="f">公告內容<textarea data-lkf="text" rows="3" maxlength="600" placeholder="例：12 月檔期已滿，1 月名額 12/10 晚上 8 點開放">${esc(b.text || '')}</textarea></label>`;
+    case 'heading': return `<label class="f">小標題${i('text', b.text, '例：商店與贊助', 60)}</label>`;
+    case 'status': return `<label class="f">每月名額（0＝不顯示名額，只顯示件數）<input type="number" min="0" max="99" data-lkf="cap" value="${b.cap || 0}"></label>
+      <p class="hint" style="margin:0">接單狀態和「看排單」連結用資料卡的「接單狀態」「排單頁網址」；製作中、排隊的件數會從帳本自動算（不會顯示委託人名字）。</p>`;
+    case 'price': { const all = S.db.settings.priceTemplates || [];
+      return `<label class="f">標題${i('title', b.title, '價目表', 30)}</label>
+      ${all.length ? `<div class="f"><span>要顯示的方案（都不勾＝前 3 個）</span><div class="lkchk">${all.map((t) => `<label class="chk"><input type="checkbox" data-lkid="${esc(t.id)}" ${(b.ids || []).includes(t.id) ? 'checked' : ''}> ${esc(t.name || t.type || '方案')}（${t.price ? money(t.price) : '另議'}）</label>`).join('')}</div></div>` : '<p class="hint warnc" style="margin:0">還沒有價目表方案，請到「設定與備份 › 價目表（方案範本）」新增。</p>'}
+      <p class="hint" style="margin:0">「完整價目」連結用資料卡的「價目表網址」。</p>`; }
+    case 'works': return `<label class="f">標題${i('title', b.title, CLIENT() ? '我的設定' : '作品集', 30)}</label><p class="hint" style="margin:0">內容來自「編輯資料卡」的${OCW().set}：每組顯示一張代表圖，點「看全部」展開全部圖片和說明。名片代碼匯入時也是從這裡抓圖。</p>`;
+    case 'card': return '<p class="hint" style="margin:0">顯示你的名片代碼，對方按一下就能用「繪師委託帳本」把你加進名冊。</p>';
+    case 'buttons': return `<label class="chk"><input type="checkbox" data-lkf="main" ${b.main !== false ? 'checked' : ''}> 第一個按鈕用主色（最醒目）</label>
+      ${(b.items || []).map((x, j) => `<div class="lkrow" data-j="${j}">${it(j, 'label', x.label, '按鈕文字，例：填寫委託表單', 40)}${it(j, 'sub', x.sub, '小字說明（選填）', 60)}${it(j, 'url', x.url, 'https:// 網址', 600)}<button type="button" class="btn sm ghost" data-lk="rmItem" aria-label="移除這個按鈕">×</button></div>`).join('')}
+      ${(b.items || []).length < OcPage.MAX_ITEMS ? '<button type="button" class="btn sm" data-lk="addItem" style="width:max-content">＋ 新增按鈕</button>' : ''}
+      <p class="hint" style="margin:0">沒填網址的按鈕不會顯示在網頁上。</p>`;
+    case 'cards': return `<label class="f">排列<select data-lkf="layout"><option value="two" ${b.layout === 'two' ? 'selected' : ''}>兩欄（適合商店、圖包）</option><option value="one" ${b.layout === 'one' ? 'selected' : ''}>一欄大圖</option><option value="wide" ${b.layout === 'wide' ? 'selected' : ''}>橫向（圖在左，適合贊助方案）</option></select></label>
+      ${(b.items || []).map((x, j) => `<div class="lkcard" data-j="${j}"><div class="lkimg">${x.image ? `<img src="${esc(imgUrl(x.image.file))}" alt=""><button type="button" class="btn sm ghost" data-lk="rmImg">移除圖</button>` : '<button type="button" class="btn sm" data-lk="pickImg">選擇封面圖</button>'}</div>
+        <div class="lkcf">${it(j, 'title', x.title, '標題，例：周邊小舖', 40)}${it(j, 'tag', x.tag, '小標籤（選填，例：新品）', 12)}${it(j, 'sub', x.sub, '說明（選填）', 120)}${it(j, 'url', x.url, 'https:// 網址（商店、Patreon…）', 600)}</div>
+        <button type="button" class="btn sm ghost" data-lk="rmItem" aria-label="移除這張卡片">×</button></div>`).join('')}
+      ${(b.items || []).length < OcPage.MAX_ITEMS ? '<button type="button" class="btn sm" data-lk="addItem" style="width:max-content">＋ 新增卡片</button>' : ''}`;
+    default: return '';
+  }
+}
+function lkList() {
+  const d = S.linkDraft || [];
+  return d.map((b, i) => { const inf = LK_INFO(b.type); return `<div class="lkit ${b.hidden ? 'off' : ''} ${S.linkOpen === b.id ? 'open' : ''}" data-i="${i}">
+    <div class="lkhead"><span class="lkdrag" draggable="true" title="拖曳排序" aria-hidden="true">⠿</span><span class="lkic" aria-hidden="true">${inf.icon}</span>
+      <button type="button" class="lkt" data-lk="edit" aria-expanded="${S.linkOpen === b.id}"><b>${escT(inf.name)}${inf.auto ? ' <span class="tag pri">自動</span>' : ''}${b.hidden ? ' <span class="tag">已隱藏</span>' : ''}</b><span class="sub">${lkSummary(b)}</span></button>
+      <span class="lkbtns"><button type="button" class="btn sm ghost" data-lk="up" ${i === 0 ? 'disabled' : ''} aria-label="上移">↑</button><button type="button" class="btn sm ghost" data-lk="down" ${i === d.length - 1 ? 'disabled' : ''} aria-label="下移">↓</button><button type="button" class="btn sm ghost" data-lk="hide" aria-label="${b.hidden ? '顯示' : '隱藏'}" title="${b.hidden ? '顯示' : '暫時隱藏'}">${b.hidden ? '◌' : '👁'}</button><button type="button" class="btn sm ghost danger" data-lk="rm" aria-label="刪除區塊">🗑</button></span></div>
+    ${S.linkOpen === b.id ? `<div class="lkform col">${lkForm(b)}</div>` : ''}</div>`; }).join('') || '<div class="sub">還沒有區塊，從下面新增。</div>';
+}
+function lkAddMenu() {
+  const kinds = OcPage.BLOCKS.filter((b) => !(CLIENT() && b.artist));
+  const btn = (b) => `<button type="button" class="lkadd" data-lkadd="${b.id}"><b>${b.icon} ${escT(b.name)}</b><span>${escT(b.desc)}</span></button>`;
+  return `<div class="lkmenu"><div class="sub">一般</div><div class="lkgrid">${kinds.filter((b) => !b.auto).map(btn).join('')}</div><div class="sub">從帳本自動帶入</div><div class="lkgrid">${kinds.filter((b) => b.auto).map(btn).join('')}</div></div>`;
+}
+function linkEditor() {
+  const p = myProfile(), kind = CLIENT() ? 'client' : 'artist';
+  S.linkDraft = JSON.parse(JSON.stringify(OcPage.cleanBlocks(linkBlocksOf(p), kind)));
+  S.linkWideDraft = p.linkWide === 'one' ? 'one' : 'two';
+  S.linkOpen = '';
+  openModal(`<div class="between"><h2>編輯連結頁區塊</h2><label class="row" style="gap:8px;align-items:center"><span class="sub">電腦版版面</span><select data-lkwide><option value="two" ${S.linkWideDraft === 'two' ? 'selected' : ''}>左右兩欄</option><option value="one" ${S.linkWideDraft === 'one' ? 'selected' : ''}>單欄置中</option></select></label></div>
+    <div class="lked mt">
+      <div class="lkleft col"><p class="hint" style="margin:0">拖曳 ⠿ 或按 ↑↓ 排序，點區塊名稱編輯內容。頭像、名字、介紹和社群連結用資料卡的內容，固定在最上面。</p>
+        <div class="col lklist" data-lklist>${lkList()}</div>
+        <details class="lkmore"><summary class="btn">＋ 新增區塊</summary>${lkAddMenu()}</details></div>
+      <div class="ocframe-wrap lkright"><div class="ocdev" role="group" aria-label="畫面寬度"><button type="button" data-ocw="390px" class="on">手機</button><button type="button" data-ocw="100%">電腦</button></div><iframe class="ocframe" title="個人連結頁預覽" sandbox style="width:390px"></iframe></div>
+    </div>
+    <form><div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div></form>`, {
+    wide: true, cls: 'lkmodal',
+    onOpen: (root) => {
+      const fr = root.querySelector('.ocframe'), list = root.querySelector('[data-lklist]');
+      let seq = 0, timer = 0;
+      const load = async () => { const my = ++seq; const { data } = await ocBuild(false, null, { links: S.linkDraft, wide: S.linkWideDraft }); if (my === seq) fr.srcdoc = OcPage.renderLinks(data, ocOpts()); };
+      const later = () => { clearTimeout(timer); timer = setTimeout(load, 450); };
+      const redraw = () => { list.innerHTML = tr(lkList()); later(); };
+      const at = (el) => { const it = el.closest('.lkit'); return it ? +it.dataset.i : -1; };
+      const move = (a, b) => { if (b < 0 || b >= S.linkDraft.length || a === b) return; const [x] = S.linkDraft.splice(a, 1); S.linkDraft.splice(b, 0, x); };
+      root.addEventListener('click', async (e) => {
+        const w = e.target.closest('[data-ocw]');
+        if (w) { fr.style.width = w.dataset.ocw; root.querySelectorAll('[data-ocw]').forEach((x) => x.classList.toggle('on', x === w)); return; }
+        const add = e.target.closest('[data-lkadd]');
+        if (add) {
+          const t = add.dataset.lkadd, nb = { id: 'b' + uid().slice(0, 8), type: t };
+          if (t === 'buttons') Object.assign(nb, { main: !S.linkDraft.some((b) => b.type === 'buttons'), items: [{ label: '', sub: '', url: '' }] });
+          if (t === 'cards') Object.assign(nb, { layout: 'two', items: [{ title: '', sub: '', tag: '', url: '' }] });
+          if (t === 'status') nb.cap = 0;
+          if (t === 'price') nb.ids = [];
+          if (S.linkDraft.length >= OcPage.MAX_BLOCKS) { toast(`最多 ${OcPage.MAX_BLOCKS} 個區塊`); return; }
+          S.linkDraft.push(nb); S.linkOpen = nb.id; root.querySelector('.lkmore').open = false; redraw();
+          const el = list.lastElementChild; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        const b = e.target.closest('[data-lk]'); if (!b) return;
+        const i = at(b), blk = S.linkDraft[i]; if (!blk) return;
+        const row = b.closest('[data-j]'), j = row ? +row.dataset.j : -1;
+        switch (b.dataset.lk) {
+          case 'edit': S.linkOpen = S.linkOpen === blk.id ? '' : blk.id; break;
+          case 'up': move(i, i - 1); break;
+          case 'down': move(i, i + 1); break;
+          case 'hide': if (blk.hidden) delete blk.hidden; else blk.hidden = true; break;
+          case 'rm': if (!confirm(`刪除「${LK_INFO(blk.type).name}」區塊？`)) return; S.linkDraft.splice(i, 1); break;
+          case 'addItem': blk.items = blk.items || []; blk.items.push(blk.type === 'cards' ? { title: '', sub: '', tag: '', url: '' } : { label: '', sub: '', url: '' }); break;
+          case 'rmItem': blk.items.splice(j, 1); break;
+          case 'pickImg': { const r = await api.pickFiles('refs', { images: true, single: true }); if (r && r[0] && blk.items[j]) blk.items[j].image = { file: r[0].file, name: r[0].name }; break; }
+          case 'rmImg': if (blk.items[j]) delete blk.items[j].image; break;
+          default: return;
+        }
+        redraw();
+      });
+      // 打字：只改草稿和預覽，不重畫清單（游標才不會跑掉）
+      const onInput = (e) => {
+        const t = e.target;
+        if (t.matches('[data-lkwide]')) { S.linkWideDraft = t.value === 'one' ? 'one' : 'two'; later(); return; }
+        const i = at(t), blk = S.linkDraft[i]; if (!blk) return;
+        if (t.matches('[data-lkid]')) { const id = t.dataset.lkid; blk.ids = (blk.ids || []).filter((x) => x !== id); if (t.checked) blk.ids.push(id); }
+        else if (t.matches('[data-lki]')) { const x = blk.items[+t.dataset.lki]; if (x) x[t.dataset.lkf] = t.value; }
+        else if (t.matches('[data-lkf]')) { const f = t.dataset.lkf; blk[f] = t.type === 'checkbox' ? t.checked : f === 'cap' ? Math.max(0, Math.min(99, Math.floor(+t.value || 0))) : t.value; }
+        else return;
+        const sm = t.closest('.lkit').querySelector('.lkt .sub'); if (sm) sm.innerHTML = tr(lkSummary(blk));
+        later();
+      };
+      root.addEventListener('input', onInput);
+      root.addEventListener('change', (e) => { onInput(e); if (e.target.matches('[data-lkf=layout]')) redraw(); });
+      // 拖曳排序（拿 ⠿ 拖）
+      let from = -1;
+      list.addEventListener('dragstart', (e) => { const h = e.target.closest && e.target.closest('.lkdrag'); if (!h) { e.preventDefault(); return; } from = at(h); const it = h.closest('.lkit'); it.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', String(from)); e.dataTransfer.setDragImage(it, 20, 20); } catch (err) { /* 忽略 */ } });
+      list.addEventListener('dragover', (e) => { if (from < 0) return; const it = e.target.closest('.lkit'); if (!it) return; e.preventDefault(); list.querySelectorAll('.lkit').forEach((x) => x.classList.toggle('over', x === it)); });
+      list.addEventListener('drop', (e) => { if (from < 0) return; e.preventDefault(); const it = e.target.closest('.lkit'); const to = it ? +it.dataset.i : -1; const f = from; from = -1; if (to >= 0) { move(f, to); redraw(); } });
+      list.addEventListener('dragend', () => { from = -1; list.querySelectorAll('.lkit').forEach((x) => x.classList.remove('dragging', 'over')); });
+      fr.srcdoc = '<p style="font-family:sans-serif;padding:24px;color:#888">載入中…</p>';
+      load();
+    },
+    onSubmit: async () => {
+      const kind = CLIENT() ? 'client' : 'artist';
+      const blocks = OcPage.cleanBlocks(S.linkDraft, kind).map((b) => (b.items ? Object.assign(b, { items: b.items.map((x) => Object.assign(x, { url: lkFixUrl(x.url) })) }) : b));
+      const prev = myProfile(), before = JSON.stringify([prev.links || [], prev.linkWide || 'two']);
+      S.db.settings.profile = Object.assign({}, S.db.settings.profile || prev, { links: blocks, linkWide: S.linkWideDraft });
+      S.linkDraft = null; S.modal = null;
+      await commit('已儲存連結頁區塊');
+      if (before !== JSON.stringify([blocks, S.linkWideDraft]) && myProfile().ocUrl && ocLayoutOf() === 'full') ocAutoPublish();
+    }
+  });
 }
 function ocPreviewModal(style) {
   S.ocPrevStyle = style || ocStyleOf();
   S.ocPrevBg = ocBgOf();
-  openModal(`<div class="between"><h2>${OCW().page}預覽</h2><div class="seg" role="group" aria-label="樣式">${OcPage.STYLES.map((s) => `<button type="button" data-ocprev="${s.id}" class="${S.ocPrevStyle === s.id ? 'on' : ''}" aria-pressed="${S.ocPrevStyle === s.id}">${s.name}</button>`).join('')}</div></div>
+  const full = ocLayoutOf() === 'full';
+  openModal(`<div class="between"><h2>${full ? '個人連結頁' : OCW().page}預覽</h2><div class="seg" role="group" aria-label="樣式" ${full ? 'hidden' : ''}>${OcPage.STYLES.map((s) => `<button type="button" data-ocprev="${s.id}" class="${S.ocPrevStyle === s.id ? 'on' : ''}" aria-pressed="${S.ocPrevStyle === s.id}">${s.name}</button>`).join('')}</div></div>
     <div class="row mt" style="align-items:center;gap:10px"><span class="sub">底色</span><div data-ocbgwrap>${ocBgPicker(S.ocPrevBg, 'data-ocbg')}</div></div>
     <div class="ocframe-wrap mt"><div class="ocdev" role="group" aria-label="畫面寬度"><button type="button" data-ocw="100%" class="on">電腦</button><button type="button" data-ocw="390px">手機</button></div><iframe class="ocframe" title="設定網頁預覽" sandbox></iframe></div>
-    <form><div class="foot"><button type="button" class="btn" data-act="close">關閉</button><button class="btn pri" type="submit">用這個樣式和底色</button></div></form>`, {
+    <form><div class="foot"><button type="button" class="btn" data-act="close">關閉</button><button class="btn pri" type="submit">${full ? '用這個底色' : '用這個樣式和底色'}</button></div></form>`, {
     wide: true,
     onOpen: async (root) => {
       const fr = root.querySelector('.ocframe');
@@ -2853,6 +3036,7 @@ function formMyCard() {
       const prev = S.db.settings.profile || {};
       clean.oc = OcPage.cleanSets(S.ocDraft);
       clean.ocStyle = prev.ocStyle || 'gallery'; clean.ocBg = prev.ocBg || ''; clean.ocUrl = prev.ocUrl || ''; clean.ocPub = prev.ocPub || {};
+      clean.ocLayout = prev.ocLayout === 'full' ? 'full' : 'simple'; clean.links = prev.links || []; clean.linkWide = prev.linkWide === 'one' ? 'one' : 'two';
       clean.avatar = S.avatarDraft;
       const strip = (o) => JSON.stringify(Object.assign({}, o, { ocPub: null }));
       const changed = strip(prev) !== strip(clean);
@@ -3491,6 +3675,16 @@ const A = {
   cardEdit: () => formMyCard(),
   ocStyle: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocStyle: el.dataset.v }); await commit(); },
   ocPreview: () => ocPreviewModal(),
+  ocLayout: async (el) => {
+    const v = el.dataset.v === 'full' ? 'full' : 'simple', p = myProfile();
+    if (ocLayoutOf() === v) return;
+    const patch = { ocLayout: v };
+    if (v === 'full' && !(Array.isArray(p.links) && p.links.length)) patch.links = OcPage.defaultBlocks(CLIENT() ? 'client' : 'artist', p);
+    S.db.settings.profile = Object.assign({}, S.db.settings.profile || p, patch);
+    await commit(v === 'full' ? '已切換成完整版型（個人連結頁）' : '已切換成簡易版型');
+    if (p.ocUrl) ocAutoPublish();
+  },
+  linkEdit: () => linkEditor(),
   ocBgC: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocBg: OcPage.okHex(el.value) }); await commit(); },
   ocBg: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocBg: OcPage.okHex(el.dataset.v) }); await commit(); },
   ocOpen: async () => { await api.ocOpenHtml(await ocHtml()); },
@@ -3501,7 +3695,7 @@ const A = {
     S.ocSaving = kind; render();
     try {
       const { data } = await ocBuild(false);
-      const html = OcPage.render(data, ocStyleOf(), Object.assign(ocOpts(), { static: true }));
+      const html = ocRender(data, Object.assign(ocOpts(), { static: true }));
       const r = await api.ocSaveAs(html, `${myProfile().nickname || '我'}${OCW().of}`, kind);
       if (r && r.ok) toast(r.print ? '已開啟列印視窗，印表機選「另存為 PDF」就能存檔' : r.shared ? '已開啟分享' : kind === 'pdf' ? '已存好 PDF' : '已存好 PNG 圖片', 5000);
       else if (r && r.error) toast(r.error, 5000);
@@ -3521,7 +3715,7 @@ const A = {
       // 網頁上的名片代碼用剛上傳好的圖片網址，第一次發布也能帶到設定
       const mp = myProfile(), pubP = Object.assign({}, mp, { ocUrl: mp.ocUrl || 'pending' });
       let code = ''; try { code = Card.encode(Object.assign({}, mp, { ocCard: ocCardOf(pubP) }), CLIENT() ? 'client' : 'artist'); } catch (e) { code = ''; }
-      const html = OcPage.render(data, ocStyleOf(), Object.assign(ocOpts(undefined, code), { lite: true }));
+      const html = ocRender(data, Object.assign(ocOpts(undefined, code), { lite: true }));
       if (html.length > max) throw new Error(max > 9000000 ? '圖片太多，網頁超過 20MB，請減少幾張圖片再發布' : max > 2000000 ? '圖片太多，網頁超過 9MB，請減少幾張圖片再發布' : '圖片太多，網頁超過 2MB，請減少幾張補充圖片再發布');
       const r = await api.ocCall({ action: 'ocPage', html, slot: CLIENT() ? '' : 'artist', title: `${data.nickname || ''} ${OCW().of.slice(1)}` });
       if (!r.ok) throw new Error(r.error || '發布失敗');
@@ -3678,10 +3872,18 @@ const A = {
   mergeClient: (el) => formMergeClient(el.dataset.id),
   delClient: async (el) => {
     const cl = client(el.dataset.id);
-    const n = S.db.commissions.filter((c) => c.clientId === cl.id).length;
-    if (n) { toast(`這位委託人還有 ${n} 筆委託，請先刪除或改到其他委託人`); return; }
-    if (!(await confirmBox(`刪除委託人「${nickOf(cl)}」？`, '設定圖會移到資料夾裡的 _removed。', '刪除'))) return;
+    if (!cl) return;
+    // 還有委託：以前只跳一下提示就不動作，看起來像「按了沒反應」。改成列出這些委託，可以一起刪除
+    const cs = S.db.commissions.filter((c) => c.clientId === cl.id);
+    const list = cs.slice(0, 8).map((c) => `・${c.title || c.type || '（未命名委託）'}${c.closed ? '（已結案）' : M.isWorking(S.db, c) ? '（進行中）' : ''}`).join('\n') + (cs.length > 8 ? `\n${I18N.L('…還有')} ${cs.length - 8} ${I18N.L('筆')}` : '');
+    const ok = cs.length
+      ? await confirmBox(`${I18N.L('委託人')}「${nickOf(cl)}」${I18N.L('還有')} ${cs.length} ${I18N.L('筆委託')}`, `${list}\n\n${I18N.L('要連同這些委託一起刪除嗎？委託的附件和設定圖會移到資料夾裡的 _removed。只想保留委託的話，請先到委託裡把委託人改成別人，或用「搬到另一筆…」。')}`, `${I18N.L('連同')} ${cs.length} ${I18N.L('筆委託一起刪除')}`)
+      : await confirmBox(`刪除委託人「${nickOf(cl)}」？`, '設定圖會移到資料夾裡的 _removed。', '刪除');
+    if (!ok) return;
+    for (const c of cs) for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.map((r) => r.image), ...c.payments.map((x) => x.proof)].filter((x) => x && x.file)) await api.trashFile(f.file);
     for (const f of [...cl.refs, ...(cl.works || [])]) await api.trashFile(f.file);
+    const ids = new Set(cs.map((c) => c.id));
+    S.db.commissions = S.db.commissions.filter((c) => !ids.has(c.id));
     S.db.clients = S.db.clients.filter((x) => x.id !== cl.id);
     await commit('已刪除'); go('#/clients');
   },

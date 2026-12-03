@@ -441,6 +441,8 @@ function allFileRefs(db) {
     add(s && s.image);
     for (const x of (s && Array.isArray(s.extras) ? s.extras : [])) add(x && x.image);
   }
+  // 個人連結頁（完整版型）圖片卡片的封面圖
+  for (const b of (prof && Array.isArray(prof.links) ? prof.links : [])) for (const x of (b && Array.isArray(b.items) ? b.items : [])) add(x && x.image);
   return [...set];
 }
 
@@ -460,10 +462,11 @@ function stampChanges(prev, next, now) {
       const o = old.get(r.id);
       if (!o) { r.ts = t; continue; }
       const a = Object.assign({}, o, { ts: 0 }), b = Object.assign({}, r, { ts: 0 });
-      r.ts = JSON.stringify(a) === JSON.stringify(b) ? (o.ts || t) : t;
+      // 舊紀錄的時間比現在還晚（另一台裝置時鐘走快）：新時間至少比它多 1，改動和刪除才不會被同步蓋回去
+      r.ts = JSON.stringify(a) === JSON.stringify(b) ? (o.ts || t) : Math.max(t, (Number(o.ts) || 0) + 1);
       old.delete(r.id);
     }
-    for (const id of old.keys()) next.deleted[id] = t;
+    for (const [id, o] of old) next.deleted[id] = Math.max(t, (Number(o.ts) || 0) + 1);
   }
   next.settingsTs = JSON.stringify(prev.settings) === JSON.stringify(next.settings) ? (prev.settingsTs || 0) : t;
   return next;
@@ -506,8 +509,8 @@ function mergeDbs(local, remote) {
 
 // ───────── 外幣與 PayPal 手續費 ─────────
 // 外幣金額換成新台幣：匯率用臺灣銀行牌告（每 1 單位外幣幾元新台幣）
-const FX_CURS = ['USD', 'JPY', 'CNY'];
-const FX_NAMES = { TWD: '新台幣', USD: '美元', JPY: '日幣', CNY: '人民幣' };
+const FX_CURS = ['USD', 'JPY', 'CNY', 'EUR', 'GBP'];
+const FX_NAMES = { TWD: '新台幣', USD: '美元', JPY: '日幣', CNY: '人民幣', EUR: '歐元', GBP: '英鎊' };
 // 匯率種類：收外幣換台幣＝銀行買入；付外幣（買外幣）＝銀行賣出
 const FX_KINDS = [['spotBuy', '即期買入'], ['spotSell', '即期賣出'], ['cashBuy', '現金買入'], ['cashSell', '現金賣出']];
 // 臺灣銀行 https://rate.bot.com.tw/xrt/fltxt/0/day 的純文字：每行「幣別 本行買入 現金 即期 遠期… 本行賣出 現金 即期 遠期…」
@@ -524,7 +527,7 @@ function parseBotRates(text) {
   return out;
 }
 // PayPal 商家收款（跨境）：4.4% ＋ 固定費（依幣別）；收到後換成台幣再加 4% 匯差。數字取自 PayPal 台灣商家費用頁（2026-05-28 更新），設定裡可以改
-const PAYPAL_DEFAULT = { pct: 4.4, conv: 4, fixed: { USD: 0.3, JPY: 40, CNY: 0, TWD: 10 } };
+const PAYPAL_DEFAULT = { pct: 4.4, conv: 4, fixed: { USD: 0.3, JPY: 40, CNY: 0, EUR: 0.35, GBP: 0.2, TWD: 10 } };
 function paypalCfg(s) {
   const c = (s && s.paypal) || {};
   const fx = Object.assign({}, PAYPAL_DEFAULT.fixed, c.fixed || {});

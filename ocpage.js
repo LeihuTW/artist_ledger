@@ -284,6 +284,171 @@ const MAG_CSS = `.hd{text-align:left;max-width:1080px;padding:72px 24px 40px;bor
 .strip figure{flex:0 1 auto;max-width:100%}.strip img{height:320px;width:auto;max-width:100%;max-height:none;object-fit:contain;border-radius:4px}
 @media(max-width:760px){.hd{padding:48px 20px 28px}.sec{padding:40px 20px 48px}.sgrid.hastx{grid-template-columns:1fr;gap:24px}.rule{gap:12px}.rule .no{font-size:34px}.strip img{height:auto;width:100%}}`;
 
+// ───────── 完整版型：個人連結頁（像 link-in-bio，用區塊整合排單、委託表單、商店、贊助…） ─────────
+// 區塊種類；auto＝從帳本自動帶入；half＝電腦版可以和相鄰的同類區塊並排
+const BLOCKS = [
+  { id: 'note', name: '公告', desc: '一段醒目文字', icon: '📢' },
+  { id: 'buttons', name: '按鈕連結', desc: '一行一個大按鈕', icon: '🔗', half: true },
+  { id: 'cards', name: '圖片卡片', desc: '一欄／兩欄／橫向', icon: '🖼' },
+  { id: 'heading', name: '小標題', desc: '把區塊分組', icon: '➖' },
+  { id: 'status', name: '委託狀態', desc: '開放／暫停、名額', icon: '📊', auto: true, artist: true, half: true },
+  { id: 'price', name: '價目表', desc: '從價目表方案帶入', icon: '💰', auto: true, artist: true, half: true },
+  { id: 'works', name: '作品集', desc: '資料卡裡的作品集', icon: '🎨', auto: true },
+  { id: 'card', name: '名片代碼', desc: '對方一鍵加進名冊', icon: '🪪', auto: true }
+];
+const MAX_BLOCKS = 30, MAX_ITEMS = 8;
+const LAYOUTS = [{ id: 'simple', name: '簡易', desc: '原本的作品集網頁（三種樣式）' }, { id: 'full', name: '完整', desc: '個人連結頁：用區塊整合排單、委託表單、商店、贊助' }];
+const bid = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const imgRef = (i) => (i && i.file ? { file: String(i.file), name: str(i.name, 120) } : null);
+// 整理區塊資料（存檔與同步前用）
+function cleanBlocks(list, kind) {
+  const ok = new Set(BLOCKS.filter((b) => kind !== 'client' || !b.artist).map((b) => b.id));
+  return (Array.isArray(list) ? list : []).filter((b) => b && ok.has(b.type)).slice(0, MAX_BLOCKS).map((b) => {
+    const o = { id: str(b.id, 40) || bid(), type: b.type };
+    if (b.hidden) o.hidden = true;
+    if (b.type === 'note' || b.type === 'heading') o.text = str(b.text, b.type === 'note' ? 600 : 60);
+    if (b.type === 'status') o.cap = Math.max(0, Math.min(99, Math.floor(Number(b.cap) || 0)));
+    if (b.type === 'price') { o.ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => str(x, 40)).filter(Boolean).slice(0, 12); o.title = str(b.title, 30); }
+    if (b.type === 'works') o.title = str(b.title, 30);
+    if (b.type === 'buttons') { o.main = b.main !== false; o.items = (Array.isArray(b.items) ? b.items : []).slice(0, MAX_ITEMS).map((x) => ({ label: str(x && x.label, 40), sub: str(x && x.sub, 60), url: str(x && x.url, 600).trim() })); }
+    if (b.type === 'cards') { o.layout = ['two', 'one', 'wide'].includes(b.layout) ? b.layout : 'two'; o.items = (Array.isArray(b.items) ? b.items : []).slice(0, MAX_ITEMS).map((x) => Object.assign({ title: str(x && x.title, 40), sub: str(x && x.sub, 120), tag: str(x && x.tag, 12), url: str(x && x.url, 600).trim() }, x && x.image && x.image.file ? { image: imgRef(x.image) } : {})); }
+    return o;
+  });
+}
+// 第一次切到完整版型時的預設區塊
+function defaultBlocks(kind, p) {
+  p = p || {};
+  const out = [];
+  if (kind !== 'client') out.push({ id: bid(), type: 'status', cap: 0 });
+  out.push({ id: bid(), type: 'buttons', main: true, items: kind !== 'client' ? [{ label: '填寫委託表單', sub: '', url: '' }, { label: '委託須知', sub: '', url: p.priceUrl || '' }] : [{ label: '', sub: '', url: '' }] });
+  if (kind !== 'client') out.push({ id: bid(), type: 'price', ids: [] });
+  out.push({ id: bid(), type: 'heading', text: kind !== 'client' ? '商店與贊助' : '其他連結' });
+  out.push({ id: bid(), type: 'cards', layout: 'two', items: [{ title: '', sub: '', tag: '', url: '' }] });
+  out.push({ id: bid(), type: 'works' });
+  out.push({ id: bid(), type: 'card' });
+  return out;
+}
+const LINKS_CSS = `.lp{max-width:560px;margin:0 auto;padding:40px 18px 8px}
+.lp .hd{padding:0 0 24px;max-width:none}.lp .hd h1{font-size:clamp(26px,6vw,34px)}.lp .intro{font-size:15px;white-space:pre-line}
+.lp-main{display:flex;flex-direction:column;gap:12px}
+.bk{border:1px solid var(--line);background:var(--card);border-radius:18px;padding:16px 18px;min-width:0}
+.bk-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 0 8px}.bk-h h2{margin:0;font-size:16px}.bk-h a{font-size:13px;font-weight:700;color:var(--ac);text-decoration:none;white-space:nowrap}
+.bk-note{border:1.5px dashed var(--ac);background:color-mix(in srgb,var(--ac) 7%,transparent);display:flex;gap:10px;font-size:15px;white-space:pre-line}
+.bk-head{border:0;background:none;padding:14px 4px 0;font-size:13px;letter-spacing:.12em;color:var(--muted);font-weight:700}
+.st-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pill{font-size:13px;font-weight:700;padding:3px 12px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pill.on{background:color-mix(in srgb,#2F9E6B 16%,transparent);border-color:transparent;color:#2F8A5E}.pill::before{content:"●";margin-right:5px;font-size:10px;vertical-align:1px}
+.st-n{font-size:15px;margin-top:10px}.st-n strong{font-size:26px;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:99px;background:var(--line);margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac);border-radius:99px}
+.st-ft{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted);margin-top:10px}.st-ft a{color:var(--ac);font-weight:700;text-decoration:none;white-space:nowrap}
+.bk-btns{border:0;background:none;padding:0;display:flex;flex-direction:column;gap:12px}
+.lbtn{display:flex;align-items:center;gap:12px;border-radius:16px;padding:15px 18px;font-size:16px;font-weight:700;border:1px solid var(--line);background:var(--card);text-decoration:none;transition:border-color .15s,filter .15s}
+.lbtn:hover{border-color:var(--ac)}.lbtn.main{background:var(--ac);color:var(--onac);border-color:var(--ac)}.lbtn.main:hover{filter:brightness(1.06)}
+.lbtn span{min-width:0}.lbtn small{display:block;font-size:12px;font-weight:400;opacity:.78}.lbtn .go{margin-left:auto;opacity:.65;flex:none}
+.pr{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:15px}.pr:first-of-type{border-top:0}
+.pr em{font-style:normal;color:var(--muted);font-size:12px;margin-left:6px}.pr b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bk-cards{border:0;background:none;padding:0;display:grid;gap:12px}.bk-cards.two{grid-template-columns:1fr 1fr}
+.tile{display:flex;flex-direction:column;border:1px solid var(--line);background:var(--card);border-radius:18px;overflow:hidden;text-decoration:none;transition:border-color .15s}.tile:hover{border-color:var(--ac)}
+.tile .ti{aspect-ratio:4/3;background:var(--imgbg);position:relative;overflow:hidden}.tile .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tile .tt{padding:10px 14px 12px}.tile b{font-size:15px}.tile .tt span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.tile .tt .tag2,.tag2{display:inline-block;color:var(--onac);margin-top:0;font-size:11px;padding:1px 8px;border-radius:99px;background:var(--ac);color:var(--onac);margin-left:6px;vertical-align:2px;font-weight:700}
+.bk-cards.wide .tile{flex-direction:row}.bk-cards.wide .ti{width:36%;aspect-ratio:auto;min-height:120px;flex:none}.bk-cards.wide .tt{padding:14px 16px;align-self:center}.bk-cards.wide .go{display:inline-block;margin-top:6px;font-size:13px;font-weight:700;color:var(--ac)}
+.wk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.wk{margin:0;min-width:0}
+.wk .zoom img,.wk .noim{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--imgbg)}
+.wk .noim{display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--muted);padding:8px;text-align:center}
+.wk figcaption{font-size:12px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wk-more{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.wk-more summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--ac);list-style:none}.wk-more summary::-webkit-details-marker{display:none}
+.wk-more[open] summary .o{display:none}.wk-more:not([open]) summary .c{display:none}
+.wk-set{margin-top:16px}.wk-set h3{margin:0;font-size:16px}.wk-set .thumbs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.wk-set .thumbs img{border-radius:10px;max-height:none}
+.lp .cc,.lp .shr{max-width:none;margin:0;padding:0}.lp .cc-in{border-radius:18px}
+.lp-main>.cc{order:0}.lp~.ft{padding-top:28px}
+@media(min-width:960px){.lp.two{max-width:1120px;display:grid;grid-template-columns:340px minmax(0,1fr);gap:36px;padding:56px 32px 8px;align-items:start}
+.lp.two .lp-side{position:sticky;top:32px;border:1px solid var(--line);background:var(--card);border-radius:24px;padding:32px 24px}
+.lp.two .hd{padding:0}.lp.two .lp-main{display:grid;grid-template-columns:1fr 1fr;gap:14px}.lp.two .lp-main>*{grid-column:1/-1}.lp.two .lp-main>.half{grid-column:auto}
+.lp.two .bk-head{padding-top:8px}.lp.two .bk-cards.two .ti{aspect-ratio:16/9}.lp.two .wk-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+@media(max-width:380px){.bk-cards.two{grid-template-columns:1fr}}`;
+// data：同 render，另外有 links:[已整理、圖片已換成網址、自動區塊已算好的區塊]、wide:'two'|'one'
+function renderLinks(data, opts) {
+  opts = opts || {};
+  const kind = opts.kind === 'artist' || (!opts.kind && data.role === 'artist') ? 'artist' : 'client';
+  const Wd = WORDS[kind];
+  const sets = (data.sets || []).map((s, i) => ({
+    n: i + 1, name: s.name || `${Wd.item} ${i + 1}`, img: okImg(s.img), nsfw: !!s.nsfw,
+    texts: (s.extras || []).filter((x) => x.kind !== 'image' && x.text).map((x) => x.text),
+    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '', nsfw: !!x.nsfw }))
+  }));
+  const boxes = [];
+  const zoom = (src, alt, cls, sn, nsfw) => {
+    if (!src) return '';
+    const id = 'z' + boxes.length;
+    boxes.push(opts.lite ? `<a class="lb" id="${id}" href="#_"><img alt="${h(alt)}" data-z="${id}"></a>` : `<a class="lb" id="${id}" href="#_"><img src="${h(src)}" alt="${h(alt)}"></a>`);
+    return `<a class="zoom ${cls || ''}" href="#${id}"><img src="${h(src)}" alt="${h(alt)}"${sn ? ` data-s="${sn}"` : ''}${nsfw ? ' data-n="1"' : ''} loading="lazy"></a>`;
+  };
+  const ac = data.avatarCrop, gifAv = /^data:image\/gif;/.test(data.avatar || '') && ac && ac.w > 0;
+  const av = !okImg(data.avatar) ? '' : gifAv
+    ? `<span class="av avg" role="img" aria-label="${h(data.nickname || '')} 的頭像"><img class="avgi" src="${h(data.avatar)}" alt="" style="width:${+ac.w.toFixed(3)}%;left:${-ac.l.toFixed(3)}%;top:${-ac.t.toFixed(3)}%"></span>`
+    : `<img class="av" src="${h(data.avatar)}" alt="${h(data.nickname || '')} 的頭像">`;
+  const socials = (data.socials || []).map((s) => ({ p: s.platform, u: okUrl(s.url) })).filter((s) => s.u);
+  const links = socials.length ? `<nav class="links">${socials.map((s) => `<a href="${h(s.u)}" target="_blank" rel="noopener">${h(s.p || s.u.replace(/^https?:\/\/(www\.)?/, ''))}</a>`).join('')}</nav>` : '';
+  const tags = (Array.isArray(data.tags) ? data.tags : []).map((t) => str(t, 24).replace(/^#+/, '').trim()).filter(Boolean).slice(0, 20);
+  const status = str(data.status, 20).trim();
+  const meta = (status || tags.length) ? `<div class="meta">${status ? `<span class="st">${h(status)}</span>` : ''}${tags.map((t) => `<span class="tag">#${h(t)}</span>`).join('')}</div>` : '';
+  const head = `<header class="hd">${av}<div class="eyebrow">${kind === 'artist' ? 'ILLUSTRATOR' : 'COMMISSIONER'}</div><h1>${h(data.nickname || '')}</h1>${data.intro ? `<p class="intro">${h(data.intro)}</p>` : ''}${meta}${links}</header>`;
+  const ext = (u) => { const x = okUrl(u); return x ? ` href="${h(x)}" target="_blank" rel="noopener"` : ''; };
+  const code = okCode(opts.card);
+  const web = (okUrl(opts.webUrl) || WEB_APP).replace(/#.*$/, '');
+  let hasCard = false;
+  const one = (b) => {
+    switch (b.type) {
+      case 'note': return b.text ? `<section class="bk bk-note"><span aria-hidden="true">📢</span><div>${h(b.text)}</div></section>` : '';
+      case 'heading': return b.text ? `<h2 class="bk bk-head">${h(b.text)}</h2>` : '';
+      case 'status': {
+        const st = b.open || status;
+        const on = /開放|open/i.test(st), used = (b.work || 0) + (b.queue || 0), cap = b.cap || 0;
+        const pct = cap ? Math.min(100, Math.round(used / cap * 100)) : 0;
+        return `<section class="bk bk-st"><div class="st-top"><span class="eyebrow">COMMISSION</span>${st ? `<span class="pill ${on ? 'on' : ''}">${h(st)}</span>` : ''}</div>
+${cap ? `<div class="st-n">名額 <strong>${Math.min(used, cap)}</strong> / ${cap}</div><div class="bar"><i style="width:${pct}%"></i></div>` : `<div class="st-n">目前 <strong>${used}</strong> 件委託</div>`}
+<div class="st-ft"><span>製作中 ${b.work || 0}・排隊 ${b.queue || 0}</span>${okUrl(b.url) ? `<a${ext(b.url)}>看排單 →</a>` : ''}</div></section>`;
+      }
+      case 'buttons': {
+        const its = (b.items || []).filter((x) => x.label && okUrl(x.url));
+        return its.length ? `<section class="bk bk-btns">${its.map((x, i) => `<a class="lbtn ${i === 0 && b.main ? 'main' : ''}"${ext(x.url)}><span>${h(x.label)}${x.sub ? `<small>${h(x.sub)}</small>` : ''}</span><span class="go" aria-hidden="true">→</span></a>`).join('')}</section>` : '';
+      }
+      case 'price': {
+        const its = b.items || [];
+        if (!its.length) return '';
+        return `<section class="bk bk-pr"><div class="bk-h"><h2>${h(b.title || '價目表')}</h2>${okUrl(b.url) ? `<a${ext(b.url)}>完整價目 →</a>` : ''}</div>${its.map((x) => `<div class="pr"><span>${h(x.name)}${x.spec ? `<em>${h(x.spec)}</em>` : ''}</span><b>${h(x.price)}</b></div>`).join('')}</section>`;
+      }
+      case 'cards': {
+        const its = (b.items || []).filter((x) => x.title || okImg(x.img));
+        if (!its.length) return '';
+        return `<section class="bk bk-cards ${b.layout || 'two'}">${its.map((x) => `<a class="tile"${ext(x.url)}>${okImg(x.img) ? `<div class="ti"><img src="${h(x.img)}" alt="" loading="lazy"></div>` : ''}<div class="tt"><b>${h(x.title)}</b>${x.tag ? `<span class="tag2">${h(x.tag)}</span>` : ''}${x.sub ? `<span>${h(x.sub)}</span>` : ''}${b.layout === 'wide' && okUrl(x.url) ? '<span class="go">前往 →</span>' : ''}</div></a>`).join('')}</section>`;
+      }
+      case 'works': {
+        if (!sets.length) return '';
+        const more = sets.some((s) => s.texts.length || s.imgs.length);
+        const total = sets.reduce((a, s) => a + s.imgs.length + (s.img ? 1 : 0), 0);
+        return `<section class="bk bk-works"><div class="bk-h"><h2>${h(b.title || (kind === 'artist' ? '作品集' : '我的設定'))}</h2></div>
+<div class="wk-grid">${sets.map((s) => { const c = s.img || (s.imgs[0] && s.imgs[0].src); return `<figure class="wk">${c ? zoom(c, s.name, '', s.n, s.img ? s.nsfw : s.imgs[0].nsfw) : `<div class="noim">${h(s.name)}</div>`}<figcaption>${h(s.name)}</figcaption></figure>`; }).join('')}</div>
+${more ? `<details class="wk-more"${opts.static ? ' open' : ''}><summary><span class="o">看全部${kind === 'artist' ? '作品' : '設定'}（${total} 張） ▾</span><span class="c">收起 ▴</span></summary>${sets.map((s) => (s.texts.length || s.imgs.length) ? `<div class="wk-set"><h3>${h(s.name)}</h3>${s.texts.length ? `<div class="txs">${s.texts.map((t) => `<p class="tx">${h(t)}</p>`).join('')}</div>` : ''}${s.imgs.length ? `<div class="thumbs">${s.imgs.map((x) => `<figure>${zoom(x.src, x.cap || s.name, '', s.n, x.nsfw)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}</div>` : '').join('')}</details>` : ''}</section>`;
+      }
+      case 'card': if (!code) return ''; hasCard = true; return opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
+      default: return '';
+    }
+  };
+  // 電腦版並排：連續兩個可以並排的區塊才並排，落單的佔整行
+  const parts = (Array.isArray(data.links) ? data.links : []).filter((b) => b && !b.hidden).map((b) => ({ html: one(b), half: !!(BLOCKS.find((x) => x.id === b.type) || {}).half })).filter((x) => x.html);
+  for (let i = 0; i < parts.length; i++) if (parts[i].half && parts[i + 1] && parts[i + 1].half) { parts[i].pair = parts[i + 1].pair = true; i++; }
+  const main = parts.map((x) => (x.pair ? x.html.replace(/^<(section|h2) class="/, '<$1 class="half ').replace(/^<section class="cc"/, '<section class="cc half"') : x.html)).join('\n');
+  const title = `${data.nickname || ''}`;
+  const hasNsfw = !!data.avatarNsfw || sets.some((s) => s.nsfw || s.imgs.some((x) => x.nsfw));
+  const gate = hasNsfw && !opts.static ? `<input type="checkbox" id="agok" class="agok" aria-hidden="true"><div class="agate" role="dialog" aria-modal="true" aria-labelledby="agt"><div class="agbox"><div class="agicon">18+</div><h2 id="agt">內含 R18 圖面</h2><p>這個網頁有成人向（NSFW）的圖片。請確認你已年滿 18 歲，再繼續觀看。</p><label for="agok" class="agyes">我已滿 18 歲，繼續觀看</label><a class="agno" href="https://www.google.com/" target="_top" rel="noopener">未滿 18 歲，離開</a></div></div>` : '';
+  const css = theme('gallery', opts.bg) + BASE_CSS + LINKS_CSS + (opts.static ? STATIC_CSS + '.lp.two{display:block!important}.lp-side{position:static!important}' : '') + (gate ? GATE_CSS : '');
+  const share = !opts.static && okUrl(opts.shareUrl) ? shareBlock(okUrl(opts.shareUrl)) : '';
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${code ? `<meta name="alcard" content="${h(code)}">` : ''}${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
+<body class="s-links">${gate}<div class="lp ${data.wide === 'one' ? 'one' : 'two'}"><aside class="lp-side">${head}</aside><main class="lp-main">${main}${share}</main></div>${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+}
+
 // 名片代碼匯入用：從發布的網頁裡取出內嵌圖片（設定圖、補充圖；頭像不算），依出現順序、去掉重複
 const OC_URL_RE = /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec\?oc=[12]$/;
 function rawUrl(ocUrl) { return OC_URL_RE.test(String(ocUrl || '')) ? ocUrl + '&raw=1' : ''; }
@@ -296,6 +461,6 @@ function extractImages(html) {
   while ((m = re.exec(String(html || ''))) && out.length < 60) { if (seen.has(m[1])) continue; seen.add(m[1]); out.push({ src: m[1], name: unh(m[2]).slice(0, 80), set: +(m[4] || 0), nsfw: !!m[5] }); }
   return out;
 }
-const API = { WEB_APP, rawUrl, extractImages, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
+const API = { BLOCKS, LAYOUTS, MAX_BLOCKS, MAX_ITEMS, cleanBlocks, defaultBlocks, renderLinks, WEB_APP, rawUrl, extractImages, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.OcPage = API;
 })();
