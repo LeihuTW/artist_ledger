@@ -1055,14 +1055,16 @@ function vGallery() {
 }
 
 // ───────── Google 表格同步 ─────────
-const SYNC_URL_RE = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/;
 function syncUrlHint(u) {
-  u = String(u || '').trim();
-  if (!u) return '';
-  if (SYNC_URL_RE.test(u)) return '';
-  if (/\/dev$/.test(u)) return '<span class="warnc">這是測試用的 /dev 網址，請改貼「部署 › 管理部署作業」裡的 /exec 網址</span>';
-  if (/script\.google\.com\/(home|d\/)/.test(u)) return '<span class="warnc">這是 Apps Script 編輯器的網址，請改貼部署完成後的「網頁應用程式網址」（/exec 結尾）</span>';
-  return '<span class="warnc">網址看起來不對，應該是 https://script.google.com/macros/s/……/exec</span>';
+  const c = Sheets.checkExecUrl(u);
+  return c.msg ? `<span class="warnc">${esc(c.msg)}</span>` : '';
+}
+// 存同步網址前先整理（去掉空白、換行、?後面的參數）；格式明顯不對就跳說明、不存
+async function cleanSyncUrl(raw) {
+  const c = Sheets.checkExecUrl(raw);
+  if (!c.url) return '';
+  if (!c.ok) { await alertBox('同步網址不對', c.msg); return null; }
+  return c.url;
 }
 // 同步失敗時的說明（可能原因、怎麼處理、為什麼不用擔心）
 function syncErrHelp(msg) {
@@ -1322,7 +1324,7 @@ function setupPanel() {
       ${step(4, false, '部署成網頁應用程式', `右上角按 <b>部署 › 新增部署作業</b>，左邊齒輪選 <b>網頁應用程式</b>：
         <ul><li>「執行身分」選 <b>我</b></li><li>「誰可以存取」選 <b>所有人</b></li><li>按「部署」，再按「授予存取權」登入你的 Google 帳號。出現「Google 尚未驗證這個應用程式」時，點「進階」再點「前往（不安全）」，這是你自己的腳本，可以放心。</li></ul>
         <div class="gimg">${gsEditor(['deploy'])}${gsNewDeploy()}${gsAuth()}</div>`)}
-      ${step(5, !!s.url, '貼上網頁應用程式網址', `部署完成後會顯示一個 <span class="mono">/exec</span> 結尾的網址，按「複製」後貼到這裡：
+      ${step(5, !!s.url, '貼上網頁應用程式網址', `部署完成後會顯示一個 <span class="mono">/exec</span> 結尾的網址，按「複製」後，在下面的輸入框按右鍵「貼上」或 Ctrl+V（不要手打）：
         <form class="row mt" data-form="syncSetup" style="flex-wrap:nowrap"><input type="url" name="url" value="${esc(s.url)}" data-chg="syncUrl" placeholder="https://script.google.com/macros/s/……/exec" aria-label="網頁應用程式網址"><button class="btn pri" type="submit" ${S.syncRunning ? 'disabled' : ''}>${S.syncRunning ? '連線中…' : '連線並同步'}</button></form>
         <div class="sub mt" data-url-hint>${syncUrlHint(s.url)}</div>`)}
     </ol>
@@ -4019,7 +4021,11 @@ const A = {
   runSync: async () => {
     // 網址還在輸入框裡、還沒存（沒有離開輸入框）就先存起來
     const inp = $('[data-chg="syncUrl"]');
-    if (inp && inp.value.trim() !== S.db.settings.sync.url) { const old = S.db.settings.sync.url; S.db.settings.sync.url = inp.value.trim(); await commit(); S.cloud = await followSyncUrl(old); }
+    if (inp && inp.value.trim() !== S.db.settings.sync.url) {
+      const v = await cleanSyncUrl(inp.value); if (v === null) return;
+      if (v !== S.db.settings.sync.url) { const old = S.db.settings.sync.url; S.db.settings.sync.url = v; await commit(); S.cloud = await followSyncUrl(old); }
+      inp.value = v;
+    }
     if (!S.db.settings.sync.url) { toast('請先貼上 Apps Script 網址'); return; }
     S.syncRunning = true; render();
     const r = await api.runSync();
@@ -4174,7 +4180,12 @@ const C = {
     touch(c); await commit();
   },
   msDone: async (el) => { const c = comm(el.dataset.owner); const m = c.milestones.find((x) => x.id === el.dataset.mid); m.done = el.checked; touch(c); await commit(); },
-  syncUrl: async (el) => { const old = S.db.settings.sync.url; S.db.settings.sync.url = el.value.trim(); await commit('已儲存網址'); S.cloud = await followSyncUrl(old); render(); },
+  syncUrl: async (el) => {
+    const c = Sheets.checkExecUrl(el.value);
+    if (c.url && !c.ok) return; // 輸入框下方已經有說明；按「連線並同步」時才跳視窗
+    if (c.url === S.db.settings.sync.url) { el.value = c.url; return; }
+    const old = S.db.settings.sync.url; S.db.settings.sync.url = c.url; await commit('已儲存網址'); S.cloud = await followSyncUrl(old); render();
+  },
   cloudAuto: async (el) => { S.cloud = await api.cloudSet({ auto: el.checked }); },
   syncAuto: async (el) => { S.db.settings.sync.auto = el.checked; await commit(); },
   syncSheet: async (el) => { S.db.settings.sync.sheets[el.dataset.k] = el.checked; await commit(); },
@@ -4265,7 +4276,8 @@ document.addEventListener('submit', async (e) => {
     await commit('已新增收款帳戶');
   }
   if (f.dataset.form === 'syncSetup') {
-    const url = String(fd.get('url') || '').trim();
+    const url = await cleanSyncUrl(fd.get('url'));
+    if (url === null) return;
     if (!url) { toast('請先貼上 Apps Script 網址'); return; }
     if (!S.db.settings.sync.token) { toast('請先做第 1 步「複製同步腳本」'); return; }
     const old = S.db.settings.sync.url; S.db.settings.sync.url = url; await commit(); S.cloud = await followSyncUrl(old);

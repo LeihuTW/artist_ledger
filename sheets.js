@@ -142,6 +142,14 @@ function csvSheet(db, now) { return localize(forBook(db, internalSheet(db, now),
 function explainSyncError(msg) {
   const m = String(msg || '');
   const R = (cause, fix, transient) => ({ cause, fix, transient: !!transient });
+  if (/^回應不是 JSON：/.test(m)) {
+    const DEPLOY = '到 Apps Script 的「部署 › 管理部署作業」，複製「網頁應用程式」網址（/exec 結尾），在工具的輸入框按右鍵「貼上」或 Ctrl+V，不要手打。';
+    if (/：需要登入/.test(m)) return R('Google 要求先登入才能開這個同步網址：部署的「誰可以存取」不是「所有人」，或貼成了 /dev 測試網址。', '到 Apps Script 的「部署 › 管理部署作業 › 編輯」，把「誰可以存取」改成「所有人」，版本選「新版本」後部署；工具裡要貼 /exec 結尾的網址。');
+    if (/：腳本裡沒有同步用的程式/.test(m)) return R('Apps Script 裡沒有同步用的程式：貼的不是工具複製的同步腳本，或部署的還是舊版本。', '到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
+    if (/：找不到這個部署/.test(m)) return R('Google 找不到這個部署：網址中間那串部署代碼有錯字或少了字（常見於手打網址），或這個部署已經被封存。', DEPLOY);
+    if (/：沒有權限/.test(m)) return R('這個部署只開放給特定帳號，工具沒有權限連線。', '到 Apps Script 的「部署 › 管理部署作業 › 編輯」，把「誰可以存取」改成「所有人」，版本選「新版本」後部署。');
+    if (/：Google 暫時忙線/.test(m)) return R('Google 那邊暫時忙線。', '不用處理，工具會自動再試。資料都還在這台電腦裡，不會遺失。', true);
+  }
   if (/getSheetByName|getRange|insertSheet|getUrl|of null|getActiveSpreadsheet/i.test(m)) return R('Apps Script 腳本沒有連到試算表：通常是在 script.google.com 另外建立了獨立的腳本，而不是從試算表的「擴充功能 › Apps Script」打開的。', '新版腳本會自動處理：到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存；在上方函式選單選「setupDriveBackup」按「執行」並允許權限（會自動建立一份「繪師委託帳本（同步）」試算表）；最後到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
   if (/同步密碼|token/i.test(m)) return R('工具裡的同步密碼和 Apps Script 裡的不一樣（常見於重新複製過腳本、或換了一台電腦）。', '到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
   if (/不是 JSON|exec|存取權|HTML|<!DOCTYPE/i.test(m)) return R('Google 回傳的是網頁而不是同步結果：網址不是 /exec 結尾、部署的存取權不是「所有人」，或 Google 暫時忙線。', '先等幾分鐘看會不會自己好；一直失敗的話，到 Apps Script 的「部署 › 管理部署作業」確認「誰可以存取：所有人」，並複製「網頁應用程式」網址貼回工具。');
@@ -153,8 +161,53 @@ function explainSyncError(msg) {
   return R('Google 回傳了錯誤，原因不明。', '先按「更新工作表」再試一次；一直失敗的話，把上面的錯誤訊息截圖給開發者。');
 }
 
+// 同步網址檢查：整理掉手打或貼上時多出的空白、換行、?後面的參數，並指出常見貼錯的網址
+// 回傳 { url: 整理後的網址, ok: 可以拿來同步, msg: 給使用者看的說明（ok 但 msg 有字＝看起來可能打錯） }
+const EXEC_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+|a\/[^/]+\/macros|macros)\/s\/([A-Za-z0-9_-]+)\/exec$/;
+function checkExecUrl(raw) {
+  let u = String(raw || '').replace(/[\s​-‍﻿]+/g, '').replace(/^["'“”‘’<「『]+|["'“”‘’>」』]+$/g, '');
+  if (!u) return { url: '', ok: false, msg: '' };
+  if (/^\/\//.test(u)) u = 'https:' + u;
+  else if (/^script\.google\.com\//i.test(u)) u = 'https://' + u;
+  u = u.replace(/^http:\/\/script\.google\.com/i, 'https://script.google.com').replace(/[?#].*$/, '').replace(/\/+$/, '');
+  if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u)) return { url: u, ok: true, msg: '' };
+  const m = u.match(EXEC_RE);
+  if (m) {
+    if (m[1].length < 50 || !/^AKfy/.test(m[1])) return { url: u, ok: true, msg: '網址格式是對的，但中間那串部署代碼看起來太短或開頭不對（正常是 AKfy 開頭、七十多個字），可能少打或打錯字。建議從 Apps Script 直接複製，在輸入框按右鍵「貼上」或 Ctrl+V。' };
+    return { url: u, ok: true, msg: '' };
+  }
+  let msg = '網址看起來不對，應該是 https://script.google.com/macros/s/……/exec。建議從 Apps Script 直接複製，在輸入框按右鍵「貼上」或 Ctrl+V，不要手打。';
+  if (/\/dev$/.test(u)) msg = '這是測試用的 /dev 網址，只有你自己登入時能用。請改貼「部署 › 管理部署作業」裡的「網頁應用程式網址」（/exec 結尾）。';
+  else if (/docs\.google\.com\/spreadsheets/i.test(u)) msg = '這是 Google 試算表的網址，不是同步網址。請改貼 Apps Script 部署完成後的「網頁應用程式網址」（/exec 結尾）。';
+  else if (/script\.google\.com\/(home|d\/)/i.test(u)) msg = '這是 Apps Script 編輯器的網址，請改貼部署完成後的「網頁應用程式網址」（/exec 結尾）。';
+  else if (/script\.googleusercontent\.com/i.test(u)) msg = '這是 Google 轉址後的暫時網址，請改貼「部署 › 管理部署作業」裡的「網頁應用程式網址」（/exec 結尾）。';
+  else if (/script\.google\.com\/(a\/macros\/[^/]+|a\/[^/]+\/macros|macros)\/s\/[^/]+$/i.test(u)) msg = '網址最後少了 /exec，請確認整串網址都有複製到。';
+  else if (/\/macros\/s\//i.test(u) && !/^https:\/\/script\.google\.com\//.test(u)) msg = '網址開頭拼錯了，應該是 https://script.google.com/macros/s/……/exec。';
+  return { url: u, ok: false, msg };
+}
+
+// 同步網址回的不是 JSON 時，看 Google 實際回了什麼，翻成看得懂的原因
+function describeBadResponse(status, finalUrl, text) {
+  const t = String(text || ''), u = String(finalUrl || ''), st = Number(status) || 0;
+  const title = ((t.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '').trim();
+  const plain = t.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ').trim();
+  const all = title + ' ' + plain;
+  let why;
+  if (/accounts\.google\.com|ServiceLogin|\/signin/i.test(u) || /^(Sign in|登入)/i.test(title)) why = '需要登入。Google 要求先登入才能開這個網址，代表部署的「誰可以存取」不是「所有人」';
+  else if (/Script function not found|找不到指令碼函式|找不到腳本函式|doPost/i.test(all)) why = '腳本裡沒有同步用的程式。Apps Script 裡貼的不是工具複製的同步腳本，或部署的還是舊版本';
+  else if (st === 404 || /unable to open the file|無法開啟這個檔案|無法開啟檔案|Page Not Found|找不到網頁|找不到這個|does not exist|不存在/i.test(all)) why = '找不到這個部署。網址中間的部署代碼有錯字或少了字，或這個部署已經被封存';
+  else if (st === 401 || st === 403 || /You need access|需要存取權|need permission|沒有存取權/i.test(all)) why = '沒有權限。這個部署只開放給特定帳號，請把「誰可以存取」改成「所有人」';
+  else if (st === 429 || st >= 500) why = `Google 暫時忙線（HTTP ${st}）`;
+  else if (!plain) why = `Google 回了空白內容（HTTP ${st || '?'}）`;
+  else why = 'Google 回了一個網頁，而不是同步結果';
+  const snip = plain.length > 140 ? plain.slice(0, 140) + '…' : plain;
+  return `回應不是 JSON：${why}。${snip ? `Google 顯示：「${snip}」` : ''}`.replace(/。$/, '');
+}
+
 // 要重新貼上新版腳本才會好的錯誤（沒綁定試算表、密碼不同）
 const needsScriptUpdate = (msg) => /getSheetByName|getRange|insertSheet|getUrl|of null|getActiveSpreadsheet|同步密碼/i.test(String(msg || ''));
-const API = { explainSyncError, needsScriptUpdate, localize, publicSheet, internalSheet, paymentSheet, clientSheet, syncSheets, allSheets, csvSheet, mask };
+const API = { explainSyncError, needsScriptUpdate, checkExecUrl, describeBadResponse, localize, publicSheet, internalSheet, paymentSheet, clientSheet, syncSheets, allSheets, csvSheet, mask };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Sheets = API;
 })();

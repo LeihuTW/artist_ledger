@@ -95,9 +95,11 @@ const RISKY = /\.(exe|com|bat|cmd|ps1|vbs|js|msi|scr|lnk|hta|jar|reg|dll|apk)$/i
 
 // ───────── Google 表格與雲端同步 ─────────
 async function postScript(url, body) {
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+  const chk = Sh.checkExecUrl(url);
+  if (!chk.ok) throw new Error(chk.msg || '網址看起來不對，應該是 https://script.google.com/macros/s/……/exec');
+  const res = await fetch(chk.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
   const text = await res.text();
-  try { return JSON.parse(text); } catch (e) { throw new Error('回應不是 JSON，請確認網址是「網頁應用程式」的 /exec 網址，且存取權設為「所有人」'); }
+  try { return JSON.parse(text); } catch (e) { throw new Error(Sh.describeBadResponse(res.status, res.url, text)); }
 }
 function cloudConf() {
   const c = st.config.cloud;
