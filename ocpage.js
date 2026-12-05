@@ -28,6 +28,36 @@ function cleanSets(sets) {
     )).filter((x) => x && (x.kind === 'image' || x.text))
   })).filter((s) => s.name || s.image || s.extras.length);
 }
+// 補充資訊照編輯畫面排好的順序（文字和圖片可以穿插）
+function seqOf(extras) {
+  return (extras || []).map((x) => (x && x.kind === 'image' ? (okImg(x.img) ? { src: x.img, cap: x.text || '', nsfw: !!x.nsfw } : null) : (x && x.text ? { t: x.text } : null))).filter(Boolean);
+}
+// 把連續的文字放一起、連續的圖片放一起；zoom 由呼叫的人給（放大圖用）
+function seqHtml(list, img) {
+  let out = '', i = 0;
+  while (i < list.length) {
+    const isT = list[i].t != null, run = [];
+    while (i < list.length && (list[i].t != null) === isT) run.push(list[i++]);
+    out += isT ? `<div class="txs">${run.map((x) => `<p class="tx">${h(x.t)}</p>`).join('')}</div>` : `<div class="thumbs">${run.map((x) => `<figure>${img(x)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>`;
+  }
+  return out;
+}
+// 簡易版型的網頁順序：頭像和名字固定在最上面，其他可以拖曳排序、隱藏（作品分類不能隱藏）
+const PARTS = [
+  { id: 'intro', name: '自我介紹', icon: '💬', head: true },
+  { id: 'meta', name: '接單狀態與 TAG', icon: '🏷', head: true, artist: true },
+  { id: 'links', name: '社群連結', icon: '🔗', head: true },
+  { id: 'works', name: '作品分類', cname: '設定', icon: '🎨', fixed: true },
+  { id: 'card', name: '名片代碼', icon: '🪪' },
+  { id: 'recs', name: '推薦繪師', icon: '⭐', client: true },
+  { id: 'share', name: '分享網址', icon: '📤' }
+];
+function cleanOrder(list, kind) {
+  const ok = PARTS.filter((x) => !(kind === 'client' && x.artist) && !(kind !== 'client' && x.client)), seen = new Set(), out = [];
+  (Array.isArray(list) ? list : []).forEach((x) => { const id = x && (typeof x === 'string' ? x : x.id); const d = ok.find((o) => o.id === id); if (!d || seen.has(id)) return; seen.add(id); out.push(x.hidden && !d.fixed ? { id, hidden: true } : { id }); });
+  ok.forEach((d, i) => { if (seen.has(d.id)) return; const prev = ok.slice(0, i).reverse().find((o) => seen.has(o.id)); const at = prev ? out.findIndex((o) => o.id === prev.id) + 1 : 0; out.splice(at, 0, { id: d.id }); seen.add(d.id); });
+  return out;
+}
 function emptySet() { return { id: 'oc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: '', image: null, extras: [] }; }
 
 const WEB_APP = 'https://leihutw.github.io/artist_ledger/';
@@ -98,7 +128,8 @@ function render(data, style, opts) {
   const sets = (data.sets || []).map((s, i) => ({
     n: i + 1, name: s.name || `${Wd.item} ${i + 1}`, img: okImg(s.img), nsfw: !!s.nsfw,
     texts: (s.extras || []).filter((x) => x.kind !== 'image' && x.text).map((x) => x.text),
-    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '', nsfw: !!x.nsfw }))
+    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '', nsfw: !!x.nsfw })),
+    seq: seqOf(s.extras)
   }));
   const title = `${data.nickname || ''} ${Wd.title}`;
   // 動態 GIF 頭像：原圖放進圓框，用位置與大小做出裁切（畫布裁切會失去動畫）
@@ -117,8 +148,7 @@ function render(data, style, opts) {
     boxes.push(opts.lite ? `<a class="lb" id="${id}" href="#_"><img alt="${h(alt)}" data-z="${id}"></a>` : `<a class="lb" id="${id}" href="#_"><img src="${h(src)}" alt="${h(alt)}"></a>`);
     return `<a class="zoom ${cls || ''}" href="#${id}"><img src="${h(src)}" alt="${h(alt)}"${sn ? ` data-s="${sn}"` : ''}${nsfw ? ' data-n="1"' : ''} loading="lazy"></a>`;
   };
-  const texts = (s) => (s.texts.length ? `<div class="txs">${s.texts.map((t) => `<p class="tx">${h(t)}</p>`).join('')}</div>` : '');
-  const thumbs = (s) => (s.imgs.length ? `<div class="thumbs">${s.imgs.map((x) => `<figure>${zoom(x.src, x.cap || s.name, '', s.n, x.nsfw)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : '');
+  const seqFor = (s) => (list) => seqHtml(list, (x) => zoom(x.src, x.cap || s.name, '', s.n, x.nsfw));
   const links = socials.length ? `<nav class="links">${socials.map((s) => `<a href="${h(s.u)}" target="_blank" rel="noopener">${h(s.p || s.u.replace(/^https?:\/\/(www\.)?/, ''))}</a>`).join('')}</nav>` : '';
   let body = '';
   const n2 = (i) => String(i).padStart(2, '0');
@@ -126,20 +156,24 @@ function render(data, style, opts) {
   const tags = (Array.isArray(data.tags) ? data.tags : []).map((t) => str(t, 24).replace(/^#+/, '').trim()).filter(Boolean).slice(0, 20);
   const status = str(data.status, 20).trim();
   const meta = (status || tags.length) ? `<div class="meta">${status ? `<span class="st ${/開放|open/i.test(status) ? 'on' : ''}">${h(status)}</span>` : ''}${tags.map((t) => `<span class="tag">#${h(t)}</span>`).join('')}</div>` : '';
-  const intro = (data.intro ? `<p class="intro">${h(data.intro)}</p>` : '') + meta;
-  const head = `<header class="hd">${av}<div class="eyebrow">${Wd.eyebrow} · ${count}</div><h1>${h(data.nickname || title)}</h1>${intro}${links}</header>`;
+  const intro = data.intro ? `<p class="intro">${h(data.intro)}</p>` : '';
+  // 頭像和名字固定在最上面；自我介紹、狀態、社群連結照使用者排的順序（見下面 PARTS 的組合）
+  const top = style === 'magazine' ? `${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>`
+    : `${av}<div class="eyebrow">${Wd.eyebrow} · ${count}</div><h1>${h(data.nickname || title)}</h1>`;
   if (style === 'gallery') {
-    body = `${head}
-    <main class="grid">${sets.map((s) => `<article class="card">${s.img ? zoom(s.img, s.name, 'main', s.n, s.nsfw) : ''}<div class="cb"><div class="no">No.${n2(s.n)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></article>`).join('')}</main>`;
+    body = `<main class="grid">${sets.map((s) => `<article class="card">${s.img ? zoom(s.img, s.name, 'main', s.n, s.nsfw) : ''}<div class="cb"><div class="no">No.${n2(s.n)}</div><h2>${h(s.name)}</h2>${seqFor(s)(s.seq)}</div></article>`).join('')}</main>`;
   } else if (style === 'tabs') {
-    body = `${head}
-    <main class="tabs">${sets.map((s, i) => `<input type="radio" name="t" id="t${i}"${i ? '' : ' checked'}>`).join('')}
+    body = `<main class="tabs">${sets.map((s, i) => `<input type="radio" name="t" id="t${i}"${i ? '' : ' checked'}>`).join('')}
       <div class="tabbar"><div class="seg">${sets.map((s, i) => `<label for="t${i}">${h(s.name)}</label>`).join('')}</div></div>
-      ${sets.map((s, i) => `<section class="pane p${i}"><div class="pimg">${s.img ? zoom(s.img, s.name, 'main', s.n, s.nsfw) : `<div class="noimg">${Wd.noimg}</div>`}</div><div class="pinfo"><div class="no">${Wd.item} ${n2(s.n)} / ${n2(sets.length)}</div><h2>${h(s.name)}</h2>${texts(s)}${thumbs(s)}</div></section>`).join('')}
+      ${sets.map((s, i) => `<section class="pane p${i}"><div class="pimg">${s.img ? zoom(s.img, s.name, 'main', s.n, s.nsfw) : `<div class="noimg">${Wd.noimg}</div>`}</div><div class="pinfo"><div class="no">${Wd.item} ${n2(s.n)} / ${n2(sets.length)}</div><h2>${h(s.name)}</h2>${seqFor(s)(s.seq)}</div></section>`).join('')}
     </main>`;
   } else {
-    body = `<header class="hd">${av ? `<div class="hav">${av}</div>` : ''}<div class="kicker">${Wd.kicker} — ${count}</div><h1>${h(data.nickname || '')}</h1>${intro}${links}</header>
-    <main>${sets.map((s, i) => `<section class="sec"><div class="rule"><span class="no">${n2(s.n)}</span>${s.name ? `<h2>${h(s.name)}</h2>` : ''}<span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid ${s.texts.length ? 'hastx' : 'notx'}">${s.texts.length ? `<aside class="stxt">${texts(s)}</aside>` : ''}${s.img ? `<div class="simg">${zoom(s.img, s.name, 'main', s.n, s.nsfw)}</div>` : ''}</div>${s.imgs.length ? `<div class="strip">${thumbs(s)}</div>` : ''}</section>`).join('')}</main>`;
+    body = `<main>${sets.map((s, i) => {
+      // 第一張圖之前的文字放在大圖旁邊，其餘照順序放在下面
+      let k = 0; while (k < s.seq.length && s.seq[k].t != null) k++;
+      const lead = s.seq.slice(0, k), rest = s.seq.slice(k);
+      return `<section class="sec"><div class="rule"><span class="no">${n2(s.n)}</span>${s.name ? `<h2>${h(s.name)}</h2>` : ''}<span class="nm">/ ${n2(sets.length)}</span></div><div class="sgrid ${lead.length ? 'hastx' : 'notx'}">${lead.length ? `<aside class="stxt">${seqFor(s)(lead)}</aside>` : ''}${s.img ? `<div class="simg">${zoom(s.img, s.name, 'main', s.n, s.nsfw)}</div>` : ''}</div>${rest.length ? `<div class="strip">${seqFor(s)(rest)}</div>` : ''}</section>`;
+    }).join('')}</main>`;
   }
   // 推薦繪師（委託者的設定網頁最下面）：圖、繪師名字、繪師的名片代碼
   const recs = (Array.isArray(data.recs) ? data.recs : []).slice(0, 5).map((r) => ({ img: okImg(r && r.img), name: str(r && r.name, 40).trim(), code: okCode(r && r.code), note: str(r && r.note, 120).trim(), nsfw: !!(r && r.nsfw) })).filter((r) => r.img && r.name);
@@ -151,9 +185,17 @@ function render(data, style, opts) {
   const css = theme(style, opts.bg) + BASE_CSS + (style === 'gallery' ? GALLERY_CSS : style === 'tabs' ? tabsCss(sets.length) : MAG_CSS) + (recs.length ? RECS_CSS : '') + (opts.static ? STATIC_CSS : '') + (gate ? GATE_CSS : '');
   const code = okCode(opts.card);
   const cc = !code ? '' : opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
+  // 照順序組合：頭像名字之後緊接的介紹／狀態／連結放進頁首，其他位置的另外包一段
+  const piece = { intro, meta, links, works: body, card: cc, recs: recHtml, share: !opts.static && okUrl(opts.shareUrl) ? shareBlock(okUrl(opts.shareUrl)) : '' };
+  const headIds = new Set(PARTS.filter((x) => x.head).map((x) => x.id));
+  let page = '', run = '', headDone = false;
+  const flush = () => { if (!headDone) { page += `<header class="hd">${top}${run}</header>`; headDone = true; } else if (run) page += `<div class="hx">${run}</div>`; run = ''; };
+  cleanOrder(data.order, kind).filter((x) => !x.hidden).forEach((x) => { if (headIds.has(x.id)) run += piece[x.id]; else { flush(); page += piece[x.id] || ''; } });
+  flush();
+  body = page;
   if (opts.static) body = body.replace(/ loading="lazy"/g, '');
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)}</title>${code ? `<meta name="alcard" content="${h(code)}">` : ''}${opts.font === false ? '' : FONT_LINK}<style>${css}</style></head>
-<body class="s-${style}">${gate}${body}${cc}${recHtml}${!opts.static && okUrl(opts.shareUrl) ? shareBlock(okUrl(opts.shareUrl)) : ''}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
+<body class="s-${style}">${gate}${body}${opts.lite && boxes.length ? LITE_JS : ''}<footer class="ft">用「<a href="${DOWNLOAD}" target="_blank" rel="noopener">繪師委託帳本</a>」製作</footer>${boxes.join('')}</body></html>`;
 }
 
 // 每個樣式的預設配色；使用者選了底色時，文字、卡片、框線顏色依底色深淺自動算
@@ -200,7 +242,8 @@ img{max-width:100%;display:block}a{color:inherit}
 .eyebrow,.kicker,.no{font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--ac);font-variant-numeric:tabular-nums}
 .hd{max-width:1180px;margin:0 auto;padding:56px 20px 28px;text-align:center}
 .hd h1{margin:8px 0 0;font-size:clamp(30px,5vw,44px);line-height:1.15;letter-spacing:-.01em;font-weight:800}
-.intro{max-width:560px;margin:12px auto 0;color:var(--muted)}
+.intro{max-width:560px;margin:12px auto 0;color:var(--muted);white-space:pre-line}
+.hx{max-width:1180px;margin:0 auto;padding:36px 20px 0;text-align:center}.hx>.intro:first-child,.hx>.meta:first-child,.hx>.links:first-child{margin-top:0}
 .av{width:104px;height:104px;border-radius:50%;object-fit:cover;margin:0 auto 18px;box-shadow:0 0 0 4px var(--bg),0 0 0 5px var(--line)}
 .av.avg{display:block;position:relative;overflow:hidden}.avgi{position:absolute;max-width:none!important;height:auto!important;max-height:none!important;border-radius:0!important}
 .links{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}
@@ -268,7 +311,7 @@ function tabsCss(n) {
 const MAG_CSS = `.hd{text-align:left;max-width:1080px;padding:72px 24px 40px;border-bottom:1px solid var(--line)}
 .hav .av{margin:0 0 24px}
 .hd h1{font-size:clamp(44px,9vw,96px);line-height:1;letter-spacing:-.03em;font-weight:900;margin-top:14px}
-.hd .intro{margin:20px 0 0;max-width:56ch;font-size:18px}
+.hd .intro,.hx .intro{margin:20px 0 0;max-width:56ch;font-size:18px}.hx{text-align:left;max-width:1080px;padding:44px 24px 0}
 .meta{justify-content:flex-start}.links{justify-content:flex-start;gap:18px}.links a{padding:0;border:0;background:none;border-radius:0;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
 .sec{max-width:1080px;margin:0 auto;padding:56px 24px 64px;border-bottom:1px solid var(--line)}
 .rule{display:flex;align-items:baseline;gap:18px;padding-bottom:14px;margin-bottom:32px;border-bottom:2px solid var(--fg)}
@@ -280,7 +323,7 @@ const MAG_CSS = `.hd{text-align:left;max-width:1080px;padding:72px 24px 40px;bor
 .stxt .txs{margin:0;padding-left:16px;border-left:3px solid var(--ac)}
 .stxt .tx{font-size:16px;line-height:1.8}
 .simg img{width:auto;max-width:100%;height:auto;max-height:88vh;object-fit:contain;display:block;margin:0 auto}
-.strip{margin-top:40px}.strip .thumbs{flex-direction:row;flex-wrap:wrap;gap:20px;margin:0}
+.strip{margin-top:40px}.strip .thumbs{flex-direction:row;flex-wrap:wrap;gap:20px;margin:0}.strip .thumbs+.thumbs,.strip .txs+.thumbs{margin-top:28px}.strip .txs{max-width:62ch;margin:28px 0}.strip .txs:first-child{margin-top:0}
 .strip figure{flex:0 1 auto;max-width:100%}.strip img{height:320px;width:auto;max-width:100%;max-height:none;object-fit:contain;border-radius:4px}
 @media(max-width:760px){.hd{padding:48px 20px 28px}.sec{padding:40px 20px 48px}.sgrid.hastx{grid-template-columns:1fr;gap:24px}.rule{gap:12px}.rule .no{font-size:34px}.strip img{height:auto;width:100%}}`;
 
@@ -375,7 +418,8 @@ function renderLinks(data, opts) {
   const sets = (data.sets || []).map((s, i) => ({
     n: i + 1, name: s.name || `${Wd.item} ${i + 1}`, img: okImg(s.img), nsfw: !!s.nsfw,
     texts: (s.extras || []).filter((x) => x.kind !== 'image' && x.text).map((x) => x.text),
-    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '', nsfw: !!x.nsfw }))
+    imgs: (s.extras || []).filter((x) => x.kind === 'image' && okImg(x.img)).map((x) => ({ src: x.img, cap: x.text || '', nsfw: !!x.nsfw })),
+    seq: seqOf(s.extras)
   }));
   const boxes = [];
   const zoom = (src, alt, cls, sn, nsfw) => {
@@ -430,7 +474,7 @@ ${cap ? `<div class="st-n">名額 <strong>${Math.min(used, cap)}</strong> / ${ca
         const total = sets.reduce((a, s) => a + s.imgs.length + (s.img ? 1 : 0), 0);
         return `<section class="bk bk-works"><div class="bk-h"><h2>${h(b.title || (kind === 'artist' ? '作品集' : '我的設定'))}</h2></div>
 <div class="wk-grid">${sets.map((s) => { const c = s.img || (s.imgs[0] && s.imgs[0].src); return `<figure class="wk">${c ? zoom(c, s.name, '', s.n, s.img ? s.nsfw : s.imgs[0].nsfw) : `<div class="noim">${h(s.name)}</div>`}<figcaption>${h(s.name)}</figcaption></figure>`; }).join('')}</div>
-${more ? `<details class="wk-more"${opts.static ? ' open' : ''}><summary><span class="o">看全部${kind === 'artist' ? '作品' : '設定'}（${total} 張） ▾</span><span class="c">收起 ▴</span></summary>${sets.map((s) => (s.texts.length || s.imgs.length) ? `<div class="wk-set"><h3>${h(s.name)}</h3>${s.texts.length ? `<div class="txs">${s.texts.map((t) => `<p class="tx">${h(t)}</p>`).join('')}</div>` : ''}${s.imgs.length ? `<div class="thumbs">${s.imgs.map((x) => `<figure>${zoom(x.src, x.cap || s.name, '', s.n, x.nsfw)}${x.cap ? `<figcaption>${h(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}</div>` : '').join('')}</details>` : ''}</section>`;
+${more ? `<details class="wk-more"${opts.static ? ' open' : ''}><summary><span class="o">看全部${kind === 'artist' ? '作品' : '設定'}（${total} 張） ▾</span><span class="c">收起 ▴</span></summary>${sets.map((s) => s.seq.length ? `<div class="wk-set"><h3>${h(s.name)}</h3>${seqHtml(s.seq, (x) => zoom(x.src, x.cap || s.name, '', s.n, x.nsfw))}</div>` : '').join('')}</details>` : ''}</section>`;
       }
       case 'card': if (!code) return ''; hasCard = true; return opts.static ? cardStatic(code, data.nickname) : cardBlock(code, data.nickname, opts.webUrl);
       default: return '';
@@ -461,6 +505,6 @@ function extractImages(html) {
   while ((m = re.exec(String(html || ''))) && out.length < 60) { if (seen.has(m[1])) continue; seen.add(m[1]); out.push({ src: m[1], name: unh(m[2]).slice(0, 80), set: +(m[4] || 0), nsfw: !!m[5] }); }
   return out;
 }
-const API = { BLOCKS, LAYOUTS, MAX_BLOCKS, MAX_ITEMS, cleanBlocks, defaultBlocks, renderLinks, WEB_APP, rawUrl, extractImages, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
+const API = { PARTS, cleanOrder, BLOCKS, LAYOUTS, MAX_BLOCKS, MAX_ITEMS, cleanBlocks, defaultBlocks, renderLinks, WEB_APP, rawUrl, extractImages, DOWNLOAD, MAX_SETS, MAX_EXTRAS, STYLES, BG_PRESETS, okHex, isDark, cleanSets, emptySet, render };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.OcPage = API;
 })();

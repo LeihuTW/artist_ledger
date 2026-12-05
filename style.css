@@ -504,3 +504,25 @@ body.privacy .avcrop{filter:blur(14px)}
 .lkadd:hover{border-color:var(--pri);background:var(--hover)}.lkadd b{font-size:13px}.lkadd span{font-size:11px;color:var(--mute)}
 body.privacy .lkimg img{filter:blur(14px)}
 @media(max-width:900px){.lked{grid-template-columns:1fr}.lkright{position:static}.lkright .ocframe{height:60vh}.lkrow{grid-template-columns:1fr auto}.lkrow input{grid-column:1}.lkrow .btn{grid-row:1;grid-column:2}.lkcard{grid-template-columns:1fr auto}.lkcf{grid-column:1/-1;grid-template-columns:1fr}}
+/* 拖曳排序（連結頁區塊、作品集、網頁排版共用） */
+.dgh{cursor:grab;color:var(--line4);font-size:18px;line-height:1;padding:4px 3px;border:0;background:none;border-radius:6px;touch-action:none;user-select:none;flex:none}
+.dgh:hover,.dgh:focus-visible{color:var(--pri);background:var(--hover)}
+.dghide{display:none!important}
+.dgph{border:2px dashed var(--pri);border-radius:10px;background:var(--pri-l);flex:none}
+.dgghost{opacity:.92;box-shadow:0 10px 30px rgba(0,0,0,.22);border-radius:10px;background:var(--panel)}
+body.dragging-now,body.dragging-now *{cursor:grabbing!important;user-select:none}
+.ocsets{gap:10px}.ocxrow .dgh{margin-top:6px}
+/* 網頁排版視窗 */
+.armodal .lkleft{max-height:76vh;overflow:auto;padding-right:4px}
+.arit .lkt{cursor:default}
+.arsets{display:flex;flex-direction:column;gap:8px;padding:0 10px 10px 10px}
+.arset{border:1px solid var(--line2);border-radius:10px;background:var(--stripe);padding:6px 8px}
+.arsh{display:flex;align-items:center;gap:8px}.arsh img,.arnoimg{width:34px;height:34px;border-radius:6px;object-fit:cover;flex:none;background:var(--soft);display:grid;place-items:center;color:var(--mute)}
+.arsh b{font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arxs{display:flex;flex-direction:column;gap:4px;margin:6px 0 2px 26px;min-height:30px;border-radius:8px}
+.arxs:empty{border:1px dashed var(--line3)}.arxs:empty::before{content:"拖到這裡";font-size:12px;color:var(--mute);padding:6px 10px}
+.arx{display:flex;align-items:center;gap:8px;padding:4px 6px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);font-size:13px;min-width:0}
+.arx img{width:30px;height:30px;object-fit:cover;border-radius:5px;flex:none}
+.arx .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arxt{width:30px;height:30px;border-radius:5px;background:var(--soft);display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--mute);flex:none}
+body.privacy .arx img,body.privacy .arsh img{filter:blur(10px)}

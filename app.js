@@ -2489,17 +2489,17 @@ function ocEditor() {
   const d = S.ocDraft || [], W = OCW();
   const nsfwBox = (ref, k) => `<label class="chk nsfwc"><input type="checkbox" data-oc-nsfw="${k}" ${ref.nsfw ? 'checked' : ''}> NSFW</label>`;
   const img = (ref, act) => `<div class="ocimg"><img src="${esc(imgUrl(ref.file))}" alt=""><div class="row"><button type="button" class="btn sm" data-oc-act="${act}">更換</button><button type="button" class="btn sm ghost danger" data-oc-act="${act}Rm">移除</button>${nsfwBox(ref, 'main')}</div></div>`;
-  return d.map((s, i) => `<div class="ocset" data-i="${i}">
-    <div class="between"><b>${W.set} ${i + 1}</b>${d.length > 1 ? '<button type="button" class="btn sm ghost danger" data-oc-act="rmSet">移除這組</button>' : ''}</div>
+  return `<div class="col ocsets" data-dl="ocs">` + d.map((s, i) => `<div class="ocset" data-i="${i}" data-dg="ocs" data-si="${i}">
+    <div class="between"><b class="row" style="gap:6px;align-items:center">${d.length > 1 ? dragHandle('拖曳這組') : ''}${W.set} ${i + 1}</b>${d.length > 1 ? '<button type="button" class="btn sm ghost danger" data-oc-act="rmSet">移除這組</button>' : ''}</div>
     <label class="f">${W.name}<input type="text" data-oc-f="name" value="${esc(s.name)}" maxlength="40" placeholder="${W.namePh}"></label>
     <div class="f"><span>${W.img}</span>${s.image ? img(s.image, 'pickMain') : `<button type="button" class="btn sm" data-oc-act="pickMain" style="width:max-content">${W.pickImg}</button>`}</div>
     <div class="f"><span>${W.extra}</span>
-      <div class="ocx">${s.extras.map((x, j) => `<div class="ocxrow" data-j="${j}">${x.kind === 'image'
+      <div class="ocx" data-dl="ocx" data-si="${i}">${s.extras.map((x, j) => `<div class="ocxrow" data-j="${j}" data-dg="ocx" data-si="${i}" data-xi="${j}">${dragHandle('拖曳這則')}${x.kind === 'image'
         ? `<img src="${esc(imgUrl(x.image.file))}" alt=""><input type="text" data-oc-x="text" value="${esc(x.text)}" maxlength="200" placeholder="${W.extraImgPh}">${nsfwBox(x.image, 'x')}`
         : `<textarea data-oc-x="text" maxlength="1500" rows="2" placeholder="${W.extraTxtPh}">${esc(x.text)}</textarea>`}
         <button type="button" class="btn sm ghost" data-oc-act="rmX" aria-label="移除這則補充">×</button></div>`).join('')}</div>
       ${s.extras.length < OcPage.MAX_EXTRAS ? '<div class="row"><button type="button" class="btn sm" data-oc-act="addText">＋ 文字</button><button type="button" class="btn sm" data-oc-act="addImage">＋ 圖片</button></div>' : ''}</div>
-  </div>`).join('') + (d.length < OC_MAX ? `<button type="button" class="btn" data-oc-act="addSet" style="width:max-content">＋ ${W.add}（還可以加 ${OC_MAX - d.length} 組）</button>` : `<div class="sub">已經 ${OC_MAX} 組，最多 ${OC_MAX} 組</div>`);
+  </div>`).join('') + '</div>' + (d.length < OC_MAX ? `<button type="button" class="btn" data-oc-act="addSet" style="width:max-content">＋ ${W.add}（還可以加 ${OC_MAX - d.length} 組）</button>` : `<div class="sub">已經 ${OC_MAX} 組，最多 ${OC_MAX} 組</div>`);
 }
 // 把輸入框裡的字存回草稿（重畫之前先做）
 function ocSync(root) {
@@ -2533,9 +2533,9 @@ async function ocEditorClick(root, e) {
 // 做網頁用的資料；pub=true 時把圖片上傳到雲端硬碟（設成公開）換成網址
 async function ocBuild(pub, onStep, ov) {
   await ensureAvMini().catch(() => '');
-  const p = myProfile(), sets = OcPage.cleanSets(p.oc);
-  // 完整版型（個人連結頁）的區塊；ov＝編輯中的草稿（預覽用）
-  const full = ov ? true : p.ocLayout === 'full';
+  const p = myProfile(), sets = OcPage.cleanSets(ov && ov.sets ? ov.sets : p.oc);
+  // 完整版型（個人連結頁）的區塊；ov＝編輯中的草稿（預覽用：連結頁區塊 links，或簡易版型的排版 sets＋order）
+  const full = ov ? !!ov.links : p.ocLayout === 'full';
   const lks = !full ? [] : OcPage.cleanBlocks(ov ? ov.links : linkBlocksOf(p), CLIENT() ? 'client' : 'artist');
   const urls = {};
   const recList = CLIENT() ? myRecs(p) : [];
@@ -2589,7 +2589,7 @@ async function ocBuild(pub, onStep, ov) {
   for (const r of recList) recs.push({ img: await src(r.f.file), name: nickOf(r.artist), code: await artistCardCode(r.artist), note: r.note || '', nsfw: !!r.nsfw || !!r.f.nsfw });
   const links = [];
   for (const b of lks) links.push(b.hidden ? b : await linkResolve(b, p, src));
-  return { data: { links, wide: ov ? ov.wide : (p.linkWide || 'two'), recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big: huge, max: LIM.max };
+  return { data: { links, wide: ov && ov.links ? ov.wide : (p.linkWide || 'two'), order: ov && ov.order ? ov.order : (p.ocOrder || []), recs, nickname: p.nickname, avatar, avatarCrop, intro: p.intro, socials: p.socials, role: CLIENT() ? 'client' : 'artist', tags: CLIENT() ? [] : (p.tags || []), status: CLIENT() ? '' : (p.openStatus || ''), sets: out, avatarNsfw: !!(p.avatar && p.avatar.nsfw) }, urls, stilled, big: huge, max: LIM.max };
 }
 const OC_OLD = '同步腳本需要更新到新版，才能發布設定網頁。';
 // 資料卡或網頁樣式改了：已經發布過的網頁自動更新（沒網路或腳本有問題時只跳提示）
@@ -2697,7 +2697,7 @@ function ocPanel() {
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」用米白；文字和卡片顏色會依底色深淺自動調整。</span></div>
     ${ocActions(p)}` : !sets.length ? (CLIENT() ? `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以加入最多 ${OC_MAX} 組設定（設定名、設定圖、補充資訊），做成一頁網頁分享給繪師；對方也能把設定直接匯入名冊。</p>`
       : `<p class="hint" style="margin:0">在「編輯資料卡」最下面可以依分類加入最多 ${OC_MAX} 組作品集（分類名稱、代表作品、更多作品），做成作品集網頁分享給委託人；網頁上也會顯示你的 TAG 和名片代碼。</p>`) : `
-    <p class="hint" style="margin:0">把 ${sets.length} 組${W.set}做成一頁網頁。選一個樣式，可以先預覽，再匯出成網頁檔或發布到網路。</p>
+    <div class="between lkpanel"><p class="hint" style="margin:0">把 ${sets.length} 組${W.set}做成一頁網頁。選一個樣式，可以先預覽，再匯出成網頁檔或發布到網路。</p><button class="btn pri" data-act="ocArrange">調整排版</button></div>
     <div class="ocstyles">${OcPage.STYLES.map((s) => `<button type="button" class="ocstyle ${st === s.id ? 'on' : ''}" data-act="ocStyle" data-v="${s.id}" aria-pressed="${st === s.id}">${OC_SWATCH[s.id]}<b>${s.name}</b><span>${s.desc}</span></button>`).join('')}</div>
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」會用樣式本身的顏色；文字和卡片顏色會依底色深淺自動調整。</span></div>
     ${ocActions(p)}`}
@@ -2711,6 +2711,150 @@ function ocActions(p) {
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
       <span class="hint">${CLIENT() ? '存好資料卡後會自動更新網路上的網頁。名片代碼會附上設定的文字和網頁網址，圖片請對方到網頁上看。' : '存好資料卡後會自動更新網路上的網頁。對方用長代碼或短代碼匯入時，都會從這個網頁抓你的作品圖，依分類放進名冊的「作品集」（GIF 也會保留動畫）。'}</span></div>`
       : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`;
+}
+// ───────── 拖曳排序（滑鼠、觸控都能用；連結頁區塊、作品集、網頁排版共用） ─────────
+// 拖 handle（按鈕）；項目有 data-dg="群組"，可以放進同群組的清單 data-dl="群組"（可以跨清單，例如作品換分類）
+// 放開時呼叫 onDrop(項目, 目標清單, 新位置)；handle 按 ↑↓ 鍵也能移動
+function dragSort(root, onDrop) {
+  const itemsIn = (L, g, skip) => [...L.children].filter((c) => c.dataset && c.dataset.dg === g && c !== skip);
+  root.addEventListener('keydown', (e) => {
+    const hd = e.target.closest && e.target.closest('[data-dh]'); if (!hd || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const el = hd.closest('[data-dg]'), L = el && el.parentNode; if (!L) return;
+    const all = itemsIn(L, el.dataset.dg), i = all.indexOf(el), to = i + (e.key === 'ArrowUp' ? -1 : 1);
+    if (to < 0 || to >= all.length) return;
+    e.preventDefault(); onDrop(el, L, to, true);
+  });
+  root.addEventListener('pointerdown', (e) => {
+    const hd = e.target.closest && e.target.closest('[data-dh]'); if (!hd || e.button > 0) return;
+    const el = hd.closest('[data-dg]'); if (!el) return;
+    e.preventDefault();
+    const g = el.dataset.dg, r = el.getBoundingClientRect(), dy = e.clientY - r.top;
+    const scroller = el.closest('[data-dscroll]') || el.closest('.modal');
+    const ph = document.createElement('div'); ph.className = 'dgph'; ph.style.height = r.height + 'px';
+    let ghost = null, moved = false;
+    const begin = () => {
+      moved = true;
+      ghost = el.cloneNode(true); ghost.classList.add('dgghost');
+      Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', pointerEvents: 'none', zIndex: 9999, margin: 0 });
+      document.body.appendChild(ghost);
+      el.after(ph); el.classList.add('dghide');
+      document.body.classList.add('dragging-now');
+    };
+    const move = (ev) => {
+      if (!moved) { if (Math.abs(ev.clientY - e.clientY) < 4 && Math.abs(ev.clientX - e.clientX) < 4) return; begin(); }
+      ghost.style.top = (ev.clientY - dy) + 'px';
+      if (scroller) { const b = scroller.getBoundingClientRect(); if (ev.clientY < b.top + 40) scroller.scrollTop -= 14; else if (ev.clientY > b.bottom - 40) scroller.scrollTop += 14; }
+      // 找滑鼠下面的清單（巢狀時取最裡面那層）
+      const lists = [...(root.matches(`[data-dl="${g}"]`) ? [root] : []), ...root.querySelectorAll(`[data-dl="${g}"]`)].filter((L) => !el.contains(L)).filter((L) => { const b = L.getBoundingClientRect(); return ev.clientX >= b.left - 6 && ev.clientX <= b.right + 6 && ev.clientY >= b.top - 10 && ev.clientY <= b.bottom + 10; });
+      const L = lists[lists.length - 1]; if (!L) return;
+      const kids = itemsIn(L, g, el);
+      const next = kids.find((c) => { const b = c.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+      if (next) { if (next.previousSibling !== ph) L.insertBefore(ph, next); }
+      else if (kids.length) { const last = kids[kids.length - 1]; if (last.nextSibling !== ph) last.after(ph); }
+      else if (ph.parentNode !== L) L.prepend(ph);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      if (!moved) return;
+      ghost.remove(); document.body.classList.remove('dragging-now');
+      const L = ph.parentNode, to = L ? itemsIn(L, g, el).filter((c) => c.compareDocumentPosition(ph) & Node.DOCUMENT_POSITION_FOLLOWING).length : -1;
+      ph.remove(); el.classList.remove('dghide');
+      if (L && to >= 0) onDrop(el, L, to, false);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
+}
+const dragHandle = (label) => `<button type="button" class="dgh" data-dh title="拖曳排序（也可以按 ↑↓ 鍵）" aria-label="${label || '拖曳排序'}">⠿</button>`;
+// 作品集草稿：把分類或作品移到新位置（作品可以換到別的分類）
+function ocDragMove(sets, el, L, to) {
+  if (el.dataset.dg === 'ocs') {
+    const from = +el.dataset.si; if (!sets[from]) return false;
+    const [x] = sets.splice(from, 1); sets.splice(Math.min(to, sets.length), 0, x); return true;
+  }
+  if (el.dataset.dg === 'ocx') {
+    const a = sets[+el.dataset.si], b = sets[+L.dataset.si]; if (!a || !b) return false;
+    const xi = +el.dataset.xi; if (!a.extras[xi]) return false;
+    if (a !== b && b.extras.length >= OcPage.MAX_EXTRAS) { toast(`那一組已經滿了（最多 ${OcPage.MAX_EXTRAS} 則）`); return false; }
+    const [x] = a.extras.splice(xi, 1); b.extras.splice(Math.min(to, b.extras.length), 0, x); return true;
+  }
+  return false;
+}
+
+// ───────── 簡易版型：網頁排版（拖曳區塊、分類、文字和圖片，右邊即時預覽） ─────────
+function arPartSummary(id, p) {
+  const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+  switch (id) {
+    case 'intro': return p.intro ? esc(cut(p.intro, 30)) : '（資料卡沒填，不會顯示）';
+    case 'meta': { const l = [p.openStatus, ...(p.tags || []).map((t) => '#' + t)].filter(Boolean); return l.length ? esc(cut(l.join(' '), 30)) : '（沒有接單狀態和 TAG，不會顯示）'; }
+    case 'links': { const l = (p.socials || []).filter((s) => s.url).map((s) => s.platform || s.url); return l.length ? esc(cut(l.join('、'), 30)) : '（沒有社群連結，不會顯示）'; }
+    case 'card': return '對方一鍵把你加進名冊';
+    case 'recs': { const n = myRecs(p).length; return n ? `${n} 位繪師` : '（還沒有推薦繪師，不會顯示）'; }
+    case 'share': return '網頁網址和「複製網址」按鈕（發布後才有）';
+    default: return '';
+  }
+}
+function arList() {
+  const d = S.arDraft, p = myProfile(), W = OCW();
+  const xRow = (x, si, xi) => `<div class="arx" data-dg="ocx" data-si="${si}" data-xi="${xi}">${dragHandle('拖曳這則')}${x.kind === 'image'
+    ? `<img src="${esc(imgUrl(x.image.file))}" alt=""><span class="grow">${x.text ? esc(x.text) : '<span class="sub">（圖片）</span>'}</span>`
+    : `<span class="arxt" aria-hidden="true">Aa</span><span class="grow">${x.text ? esc(x.text.replace(/\s+/g, ' ').slice(0, 60)) : '<span class="sub">（空白文字）</span>'}</span>`}</div>`;
+  const setRow = (s, si) => `<div class="arset" data-dg="ocs" data-si="${si}"><div class="arsh">${dragHandle('拖曳這組')}${s.image ? `<img src="${esc(imgUrl(s.image.file))}" alt="">` : '<span class="arnoimg">—</span>'}<b class="grow">${esc(s.name || `${W.set} ${si + 1}`)}</b><span class="sub">${s.extras.length} 則</span></div>
+    <div class="arxs" data-dl="ocx" data-si="${si}">${s.extras.map((x, xi) => xRow(x, si, xi)).join('')}</div></div>`;
+  return d.order.map((o, i) => { const inf = OcPage.PARTS.find((x) => x.id === o.id) || { name: o.id, icon: '▫' };
+    const name = o.id === 'works' ? (CLIENT() ? '設定' : '作品分類') : inf.name;
+    return `<div class="lkit arit ${o.hidden ? 'off' : ''}" data-dg="part" data-i="${i}">
+    <div class="lkhead">${dragHandle('拖曳這個區塊')}<span class="lkic" aria-hidden="true">${inf.icon}</span>
+      <span class="lkt"><b>${escT(name)}${o.hidden ? ' <span class="tag">已隱藏</span>' : ''}</b><span class="sub">${o.id === 'works' ? `${d.sets.length} 組，可以拖曳換順序；文字和圖片可以拖到別組` : arPartSummary(o.id, p)}</span></span>
+      ${inf.fixed ? '' : `<span class="lkbtns"><button type="button" class="btn sm ghost" data-ar="hide" aria-label="${o.hidden ? '顯示' : '隱藏'}" title="${o.hidden ? '顯示' : '暫時隱藏'}">${o.hidden ? '◌' : '👁'}</button></span>`}</div>
+    ${o.id === 'works' ? `<div class="arsets" data-dl="ocs">${d.sets.map(setRow).join('')}</div>` : ''}</div>`; }).join('');
+}
+function ocArrange() {
+  const p = myProfile(), kind = CLIENT() ? 'client' : 'artist';
+  S.arDraft = { order: OcPage.cleanOrder(p.ocOrder, kind), sets: JSON.parse(JSON.stringify(OcPage.cleanSets(p.oc))), style: ocStyleOf() };
+  openModal(`<div class="between"><h2>調整網頁排版</h2><div class="seg" role="group" aria-label="樣式">${OcPage.STYLES.map((s) => `<button type="button" data-arst="${s.id}" class="${S.arDraft.style === s.id ? 'on' : ''}" aria-pressed="${S.arDraft.style === s.id}">${s.name}</button>`).join('')}</div></div>
+    <div class="lked mt">
+      <div class="lkleft col" data-dscroll><p class="hint" style="margin:0">拿 ⠿ 拖曳排序（也可以點 ⠿ 後按 ↑↓ 鍵）。頭像和名字固定在最上面；${CLIENT() ? '設定' : '作品分類'}裡的文字和圖片可以穿插排列，也可以拖到別組。內容請到「編輯資料卡」修改。</p>
+        <div class="col lklist" data-dl="part" data-arlist>${arList()}</div></div>
+      <div class="ocframe-wrap lkright"><div class="ocdev" role="group" aria-label="畫面寬度"><button type="button" data-ocw="100%" class="on">電腦</button><button type="button" data-ocw="390px">手機</button></div><iframe class="ocframe" title="網頁排版預覽" sandbox></iframe></div>
+    </div>
+    <form><div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div></form>`, {
+    wide: true, cls: 'lkmodal armodal',
+    onOpen: (root) => {
+      const fr = root.querySelector('.ocframe'), list = root.querySelector('[data-arlist]');
+      let seq = 0, timer = 0;
+      const load = async () => { if (!S.arDraft) return; const my = ++seq; const { data } = await ocBuild(false, null, { sets: S.arDraft.sets, order: S.arDraft.order }); if (my === seq && S.arDraft) fr.srcdoc = OcPage.render(data, S.arDraft.style, ocOpts()); };
+      const later = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
+      const redraw = (focusSel) => { list.innerHTML = tr(arList()); later(); if (focusSel) { const f = list.querySelector(focusSel); if (f) f.focus(); } };
+      root.addEventListener('click', (e) => {
+        const w = e.target.closest('[data-ocw]');
+        if (w) { fr.style.width = w.dataset.ocw; root.querySelectorAll('[data-ocw]').forEach((x) => x.classList.toggle('on', x === w)); return; }
+        const st = e.target.closest('[data-arst]');
+        if (st) { S.arDraft.style = st.dataset.arst; root.querySelectorAll('[data-arst]').forEach((x) => { x.classList.toggle('on', x === st); x.setAttribute('aria-pressed', x === st); }); later(); return; }
+        const b = e.target.closest('[data-ar]'); if (!b) return;
+        const it = b.closest('.arit'), o = it && S.arDraft.order[+it.dataset.i]; if (!o) return;
+        if (o.hidden) delete o.hidden; else o.hidden = true;
+        redraw();
+      });
+      dragSort(list, (el, L, to, kb) => {
+        let sel = '';
+        if (el.dataset.dg === 'part') { const a = S.arDraft.order, from = +el.dataset.i; const [x] = a.splice(from, 1); a.splice(to, 0, x); sel = `.arit[data-i="${to}"] > .lkhead [data-dh]`; }
+        else if (!ocDragMove(S.arDraft.sets, el, L, to)) return;
+        else sel = el.dataset.dg === 'ocs' ? `.arset[data-si="${to}"] > .arsh [data-dh]` : `.arx[data-si="${L.dataset.si}"][data-xi="${to}"] [data-dh]`;
+        redraw(kb ? sel : '');
+      });
+      fr.srcdoc = '<p style="font-family:sans-serif;padding:24px;color:#888">載入中…</p>';
+      load();
+    },
+    onSubmit: async () => {
+      const kind = CLIENT() ? 'client' : 'artist', prev = myProfile();
+      const order = OcPage.cleanOrder(S.arDraft.order, kind), sets = OcPage.cleanSets(S.arDraft.sets);
+      const before = JSON.stringify([OcPage.cleanOrder(prev.ocOrder, kind), OcPage.cleanSets(prev.oc), ocStyleOf()]);
+      S.db.settings.profile = Object.assign({}, S.db.settings.profile || prev, { ocOrder: order, oc: sets, ocStyle: S.arDraft.style });
+      S.arDraft = null; S.modal = null;
+      await commit('已儲存網頁排版');
+      if (before !== JSON.stringify([order, sets, ocStyleOf()]) && myProfile().ocUrl && ocLayoutOf() === 'simple') ocAutoPublish();
+    }
+  });
 }
 // ───────── 完整版型：區塊編輯器（左邊區塊清單，右邊即時預覽） ─────────
 const LK_INFO = (t) => OcPage.BLOCKS.find((b) => b.id === t) || { name: t, icon: '▫' };
@@ -2757,8 +2901,8 @@ function lkForm(b) {
 }
 function lkList() {
   const d = S.linkDraft || [];
-  return d.map((b, i) => { const inf = LK_INFO(b.type); return `<div class="lkit ${b.hidden ? 'off' : ''} ${S.linkOpen === b.id ? 'open' : ''}" data-i="${i}">
-    <div class="lkhead"><span class="lkdrag" draggable="true" title="拖曳排序" aria-hidden="true">⠿</span><span class="lkic" aria-hidden="true">${inf.icon}</span>
+  return d.map((b, i) => { const inf = LK_INFO(b.type); return `<div class="lkit ${b.hidden ? 'off' : ''} ${S.linkOpen === b.id ? 'open' : ''}" data-dg="lk" data-i="${i}">
+    <div class="lkhead">${dragHandle('拖曳這個區塊')}<span class="lkic" aria-hidden="true">${inf.icon}</span>
       <button type="button" class="lkt" data-lk="edit" aria-expanded="${S.linkOpen === b.id}"><b>${escT(inf.name)}${inf.auto ? ' <span class="tag pri">自動</span>' : ''}${b.hidden ? ' <span class="tag">已隱藏</span>' : ''}</b><span class="sub">${lkSummary(b)}</span></button>
       <span class="lkbtns"><button type="button" class="btn sm ghost" data-lk="up" ${i === 0 ? 'disabled' : ''} aria-label="上移">↑</button><button type="button" class="btn sm ghost" data-lk="down" ${i === d.length - 1 ? 'disabled' : ''} aria-label="下移">↓</button><button type="button" class="btn sm ghost" data-lk="hide" aria-label="${b.hidden ? '顯示' : '隱藏'}" title="${b.hidden ? '顯示' : '暫時隱藏'}">${b.hidden ? '◌' : '👁'}</button><button type="button" class="btn sm ghost danger" data-lk="rm" aria-label="刪除區塊">🗑</button></span></div>
     ${S.linkOpen === b.id ? `<div class="lkform col">${lkForm(b)}</div>` : ''}</div>`; }).join('') || '<div class="sub">還沒有區塊，從下面新增。</div>';
@@ -2775,8 +2919,8 @@ function linkEditor() {
   S.linkOpen = '';
   openModal(`<div class="between"><h2>編輯連結頁區塊</h2><label class="row" style="gap:8px;align-items:center"><span class="sub">電腦版版面</span><select data-lkwide><option value="two" ${S.linkWideDraft === 'two' ? 'selected' : ''}>左右兩欄</option><option value="one" ${S.linkWideDraft === 'one' ? 'selected' : ''}>單欄置中</option></select></label></div>
     <div class="lked mt">
-      <div class="lkleft col"><p class="hint" style="margin:0">拖曳 ⠿ 或按 ↑↓ 排序，點區塊名稱編輯內容。頭像、名字、介紹和社群連結用資料卡的內容，固定在最上面。</p>
-        <div class="col lklist" data-lklist>${lkList()}</div>
+      <div class="lkleft col" data-dscroll><p class="hint" style="margin:0">拖曳 ⠿ 或按 ↑↓ 排序，點區塊名稱編輯內容。頭像、名字、介紹和社群連結用資料卡的內容，固定在最上面。</p>
+        <div class="col lklist" data-lklist data-dl="lk">${lkList()}</div>
         <details class="lkmore"><summary class="btn">＋ 新增區塊</summary>${lkAddMenu()}</details></div>
       <div class="ocframe-wrap lkright"><div class="ocdev" role="group" aria-label="畫面寬度"><button type="button" data-ocw="390px" class="on">手機</button><button type="button" data-ocw="100%">電腦</button></div><iframe class="ocframe" title="個人連結頁預覽" sandbox style="width:390px"></iframe></div>
     </div>
@@ -2836,12 +2980,8 @@ function linkEditor() {
       };
       root.addEventListener('input', onInput);
       root.addEventListener('change', (e) => { onInput(e); if (e.target.matches('[data-lkf=layout]')) redraw(); });
-      // 拖曳排序（拿 ⠿ 拖）
-      let from = -1;
-      list.addEventListener('dragstart', (e) => { const h = e.target.closest && e.target.closest('.lkdrag'); if (!h) { e.preventDefault(); return; } from = at(h); const it = h.closest('.lkit'); it.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', String(from)); e.dataTransfer.setDragImage(it, 20, 20); } catch (err) { /* 忽略 */ } });
-      list.addEventListener('dragover', (e) => { if (from < 0) return; const it = e.target.closest('.lkit'); if (!it) return; e.preventDefault(); list.querySelectorAll('.lkit').forEach((x) => x.classList.toggle('over', x === it)); });
-      list.addEventListener('drop', (e) => { if (from < 0) return; e.preventDefault(); const it = e.target.closest('.lkit'); const to = it ? +it.dataset.i : -1; const f = from; from = -1; if (to >= 0) { move(f, to); redraw(); } });
-      list.addEventListener('dragend', () => { from = -1; list.querySelectorAll('.lkit').forEach((x) => x.classList.remove('dragging', 'over')); });
+      // 拖曳排序（拿 ⠿ 拖，觸控也可以）
+      dragSort(list, (el, L, to, kb) => { move(+el.dataset.i, to); redraw(); if (kb) { const f = list.querySelector(`.lkit[data-i="${to}"] [data-dh]`); if (f) f.focus(); } });
       fr.srcdoc = '<p style="font-family:sans-serif;padding:24px;color:#888">載入中…</p>';
       load();
     },
@@ -3001,7 +3141,9 @@ function formMyCard() {
     <div class="foot full"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
   </form>`, {
     wide: true,
-    onOpen: (root) => { avBind(root); root.addEventListener('click', async (e) => {
+    onOpen: (root) => { avBind(root);
+      dragSort(root.querySelector('[data-oc]'), (el, L, to) => { ocSync(root); if (ocDragMove(S.ocDraft, el, L, to)) root.querySelector('[data-oc]').innerHTML = tr(ocEditor()); });
+      root.addEventListener('click', async (e) => {
       if (e.target.matches('[data-av-nsfw]')) { if (S.avatarDraft) { if (e.target.checked) S.avatarDraft.nsfw = true; else delete S.avatarDraft.nsfw; } return; }
       if (await ocEditorClick(root, e)) return;
       const av = e.target.closest('[data-av-act]');
@@ -3038,7 +3180,7 @@ function formMyCard() {
       const prev = S.db.settings.profile || {};
       clean.oc = OcPage.cleanSets(S.ocDraft);
       clean.ocStyle = prev.ocStyle || 'gallery'; clean.ocBg = prev.ocBg || ''; clean.ocUrl = prev.ocUrl || ''; clean.ocPub = prev.ocPub || {};
-      clean.ocLayout = prev.ocLayout === 'full' ? 'full' : 'simple'; clean.links = prev.links || []; clean.linkWide = prev.linkWide === 'one' ? 'one' : 'two';
+      clean.ocLayout = prev.ocLayout === 'full' ? 'full' : 'simple'; clean.ocOrder = prev.ocOrder || []; clean.links = prev.links || []; clean.linkWide = prev.linkWide === 'one' ? 'one' : 'two';
       clean.avatar = S.avatarDraft;
       const strip = (o) => JSON.stringify(Object.assign({}, o, { ocPub: null }));
       const changed = strip(prev) !== strip(clean);
@@ -3677,6 +3819,7 @@ const A = {
   cardEdit: () => formMyCard(),
   ocStyle: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocStyle: el.dataset.v }); await commit(); },
   ocPreview: () => ocPreviewModal(),
+  ocArrange: () => ocArrange(),
   ocLayout: async (el) => {
     const v = el.dataset.v === 'full' ? 'full' : 'simple', p = myProfile();
     if (ocLayoutOf() === v) return;
