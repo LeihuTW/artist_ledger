@@ -96,6 +96,8 @@ const escT = (v) => String(v ?? '').replace(/[&<>"'\uE000\uE001]/g, (c) => ({ '&
 const $ = (sel, root = document) => root.querySelector(sel);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 const PV = () => !!(S.db && S.db.settings.privacyMode);
+// 不需要放原檔／圖檔的人可以關掉相關提醒（看板「缺繪圖原檔」、交付和結案時的提醒）
+const FILE_TIPS = () => !CLIENT() && !(S.db && S.db.settings.noFileTips);
 const maskTxt = (v) => { const t = String(v ?? ''); if (!t) return t; return t.length <= 1 ? t + '○' : t[0] + '○'.repeat(Math.min(3, t.length - 1)); };
 const pv = (v) => PV() ? maskTxt(v) : String(v ?? '');
 const amt = (n) => PV() ? '●●●' : Number(n || 0).toLocaleString(LOC());
@@ -278,8 +280,8 @@ async function deliverCheck(id) {
   const c = comm(id); if (!c) return;
   const todo = [];
   if (M.unpaid(c) > 0) todo.push(['pay', `還有 ${money(M.unpaid(c))} 尾款未收`, '記一筆收款']);
-  if (!c.finals.length) todo.push(['finals', '還沒放完成作品', '放完成作品']);
-  if (!c.sourceFiles.length && !CLIENT()) todo.push(['source', '還沒放繪圖原檔備份', '放繪圖原檔']);
+  if (!c.finals.length && !(S.db.settings.noFileTips && !CLIENT())) todo.push(['finals', '還沒放完成作品', '放完成作品']);
+  if (!c.sourceFiles.length && FILE_TIPS()) todo.push(['source', '還沒放繪圖原檔備份', '放繪圖原檔']);
   if (!todo.length) return maybeClose(id);
   openModal(`<h2>已交付「${esc(c.title || c.type)}」</h2><p class="sub">還有幾件事可以順手完成：</p>
     <div class="mt">${todo.map(([k, t, b]) => `<div class="file-row"><span class="grow">${esc(t)}</span><button class="btn sm" data-dv="${k}">${b}</button></div>`).join('')}</div>
@@ -451,14 +453,14 @@ function vOverview() {
       <p class="hint">提示：把卡片拖到其他欄就能改變進度。</p>`;
   } else {
     body = `<div class="panel scroll-x"><table class="t" style="min-width:900px">
-      <thead><tr><th>編號</th><th>委託人</th><th>項目</th><th>類型</th><th>進度</th><th>死線</th><th>報價</th><th>收款</th><th>修改</th>${CLIENT() ? '' : '<th>原檔</th>'}</tr></thead>
+      <thead><tr><th>編號</th><th>委託人</th><th>項目</th><th>類型</th><th>進度</th><th>死線</th><th>報價</th><th>收款</th><th>修改</th>${FILE_TIPS() ? '<th>原檔</th>' : ''}</tr></thead>
       <tbody>${list.map((c) => {
         const d = deadlineInfo(c);
         return `<tr class="click" data-act="openC" data-id="${c.id}">
           <td>${esc(c.code)}</td><td>${esc(nickOf(clientOf(c)))}</td><td>${esc(c.title)}</td><td>${esc(c.type)}</td>
           <td>${escT(c.closed ? '結案' : M.stageOf(S.db, c).name)}</td><td class="${d.cls}">${escT(d.txt)}</td>
           <td>${money(M.totalDue(c))}</td><td>${escT(payInfo(c))}</td><td>${M.countedRevisions(c)} / ${c.freeRevisions}</td>
-          ${CLIENT() ? '' : `<td>${c.sourceFiles.length ? '✓' : (M.isDelivered(S.db, c) || c.closed ? '<span class="tag warn">缺</span>' : '—')}</td>`}</tr>`;
+          ${!FILE_TIPS() ? '' : `<td>${c.sourceFiles.length ? '✓' : (M.isDelivered(S.db, c) || c.closed ? '<span class="tag warn">缺</span>' : '—')}</td>`}</tr>`;
       }).join('') || '<tr><td colspan="10" class="empty">沒有符合條件的委託</td></tr>'}</tbody></table></div>`;
   }
   return `
@@ -468,6 +470,7 @@ function vOverview() {
       <label class="search"><span aria-hidden="true">🔍</span><input type="search" data-input="q" value="${esc(v.q)}" placeholder="搜尋委託人、暱稱、編號、項目" aria-label="搜尋"></label>
       <button class="btn" data-act="exportXlsx">匯出 Excel</button>
       <button class="btn" data-act="exportCsv">匯出 CSV</button>
+      <button class="btn" data-act="importTable" title="從 Google 表格或 Excel 一次匯入很多筆委託">從表格匯入</button>
       <button class="btn" data-act="followCase" title="貼上對方給的共享個案網址，雙方同步進度與對話">加入共享個案</button>
       <button class="btn pri" data-act="newCommission">＋ 新增委託</button>
     </div>
@@ -512,7 +515,7 @@ function clientPanels() {
 
 function cardHtml(c) {
   const cl = clientOf(c), d = deadlineInfo(c);
-  const missing = !CLIENT() && (M.isDelivered(S.db, c) || c.closed) && !c.sourceFiles.length;
+  const missing = FILE_TIPS() && (M.isDelivered(S.db, c) || c.closed) && !c.sourceFiles.length;
   return `<a href="#/c/${c.id}" class="card" draggable="true" data-card="${c.id}">
     <div class="row" style="gap:10px;flex-wrap:nowrap">
       ${avHtml(cl)}
@@ -742,7 +745,8 @@ function vClient(id) {
         <div><h3 class="sub" style="font-weight:500;margin-bottom:6px">私人備註（不會出現在公開排單和表格）</h3>
           <div style="white-space:pre-wrap;background:var(--stripe);border:1px solid var(--line2);border-radius:8px;padding:10px;line-height:1.7">${PV() ? '（隱私模式中不顯示）' : esc(cl.notes || '—')}</div></div>
         <div class="row"><button class="btn" data-act="editClient" data-id="${cl.id}">編輯資料</button>${fr ? '' : `<button class="btn pri" data-act="newCommissionFor" data-id="${cl.id}">＋ 為他新增委託</button>`}
-          <span class="grow"></span>${S.db.clients.length > 1 ? `<button class="btn sm ghost" data-act="mergeClient" data-id="${cl.id}" title="把這筆的委託、款項和紀錄搬到另一筆（例如對方後來自己做的資料卡）">搬到另一筆…</button>` : ''}<button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
+          <span class="grow"></span>${cs.length ? `<button class="btn sm ghost" data-act="moveComms" data-id="${cl.id}" title="勾選幾筆委託，一次改到別的${CLIENT() ? '繪師' : '委託人'}底下">把委託改給別人…</button>` : ''}${S.db.clients.length > 1 ? `<button class="btn sm ghost" data-act="mergeClient" data-id="${cl.id}" title="把這筆的委託、款項和紀錄搬到另一筆（例如對方後來自己做的資料卡）">搬到另一筆…</button>` : ''}<button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
+        ${cl.noName && cs.length ? `<div class="warnpanel" style="padding:10px 14px;line-height:1.7">這裡是新增時沒填${CLIENT() ? '繪師' : '委託人'}的委託（${cs.length} 筆）。之後想起來是誰的，按「把委託改給別人…」就能勾選幾筆一次改過去。</div>` : ''}
       </section>
       ${CLIENT() && !fr ? recPanel(cl, cs) : ''}
       <section class="panel">
@@ -1099,6 +1103,7 @@ function vSync() {
   ${s.url ? `<div class="sub mt">工作表：${status}</div>` : ''}
   ${s.url && m.lastSyncError && !S.syncRunning ? syncErrHelp(m.lastSyncError.message) : ''}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7"><b>請不要把整份試算表設成「知道連結的人都能檢視」</b>，裡面也有收款明細和內部資料。${cl ? '' : '要給委託人看進度，請分享下方的「公開網址」。'}如果以前用過「檔案 › 共用 › 發布到網路」，請回到試算表取消發布。</div>
+  ${s.url || connected ? `<details class="panel mt adv"><summary><b>打開試算表是空白的？</b></summary>${sheetTabsHelp(cl)}</details>` : ''}
   ${s.url && m.pageVer && m.pageVer < 4 ? '<div class="warnpanel mt" style="padding:10px 14px">v1.4 更新了同步腳本（新增共享個案頁）。請按「複製同步腳本」，到 Apps Script 全部貼上取代，再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署一次。</div>' : ''}
   ${connected ? connectedPanel() : setupPanel()}
   <div class="split mt">
@@ -1118,8 +1123,9 @@ function vSync() {
       </details>` : ''}
       <section class="panel col" style="gap:4px">
         <h2 style="margin-bottom:6px">要同步的工作表</h2>
-        ${[['public', '公開排單（表格＋網頁）'], ['internal', '內部進度總表'], ['payments', '收款明細'], ['clients', '委託人名冊（含聯繫方式，請勿公開分享）']].filter(([k]) => !(cl && k === 'public')).map(([k, t]) =>
-          `<label class="chk"><input type="checkbox" data-chg="syncSheet" data-k="${k}" ${s.sheets[k] ? 'checked' : ''}> ${t}</label>`).join('')}
+        ${[['public', '公開排單（表格＋網頁）'], ['internal', '內部進度總表'], ['payments', '收款明細'], ['clients', '委託人名冊（含聯繫方式，請勿公開分享）'], ['stats', '統計（每月收入、各類型件數）']].filter(([k]) => !(cl && k === 'public')).map(([k, t]) =>
+          `<label class="chk"><input type="checkbox" data-chg="syncSheet" data-k="${k}" ${s.sheets[k] || (k === 'stats' && s.sheets[k] !== false) ? 'checked' : ''}> ${t}</label>`).join('')}
+        <p class="hint" style="margin:4px 0 0">⚠ 這些表格每次同步都會整頁重寫，請不要直接在試算表裡改；要自己整理請另開分頁或複製一份。取消勾選後，試算表裡的舊分頁不會自動刪除。</p>
         ${cl ? '<p class="hint">委託者帳的工作表名稱前面會加上「委託者｜」，可以和繪師帳放在同一份試算表。</p>' : ''}
       </section>
       ${cl ? '' : `<section class="panel col" style="gap:4px">
@@ -1302,6 +1308,19 @@ function scriptUpdateGuide(reason, retry) {
     </ol>
     <form><div class="foot"><button class="btn" type="submit">關閉</button></div></form>`, { wide: true });
 }
+// 試算表看起來是空白的原因（同步頁的說明，第一次建立試算表時也會跳出來）
+const sheetTabsHelp = (cl) => `<ul class="guide" style="margin:8px 0 0;line-height:1.8">
+    <li>最前面的「工作表1」是 Google 建立試算表時自帶的空白頁，<b>資料在下方的其他分頁</b>：${cl ? '「委託者｜內部進度總表」「委託者｜收款明細」等' : '「公開排單表」「內部進度總表」「收款明細」「統計」等'}，點畫面最下面的分頁名稱就能切換。「工作表1」可以自己刪掉（新版腳本會自動刪）。</li>
+    <li><b>⚠ 這些表格每次同步都會整頁重寫</b>，直接在試算表裡改的內容會被蓋掉。要自己整理或加註記，請另開一個分頁，或「檔案 › 建立副本」複製一份。每個表格上方的更新時間那一行也有這個提醒。</li>
+    <li>電腦和手機同步用的整本帳存在<b>隱藏的</b>「_帳本同步_」分頁（程式專用的文字資料，不是給人看的），所以在試算表裡看不到。</li>
+    <li>上面那些表格是資料有變動後約 20 秒、或按「更新工作表」才會寫入；只做過「電腦與手機同步」還沒寫過的話，表格會是空的。</li>
+    <li>如果腳本是在 script.google.com 另外建立的（不是從試算表的「擴充功能 › Apps Script」開的），資料會寫到另一份自動建立的「繪師委託帳本（同步）」。請用這頁的「開啟 Google 表格」按鈕打開，才會是正確的那一份。</li>
+  </ul>`;
+function sheetFirstTip() {
+  const url = S.db.meta.sheetUrl;
+  openModal(`<h2>✓ 已連上你的 Google 試算表</h2><p class="sub" style="margin:4px 0 0">打開試算表時看到空白頁是正常的，資料在其他分頁：</p>${sheetTabsHelp(CLIENT())}
+    <form><div class="foot">${url ? `<button type="button" class="btn" data-act="ext" data-url="${esc(url)}">開啟試算表 ↗</button>` : ''}<button class="btn pri" type="submit">知道了</button></div></form>`, { onSubmit: () => true });
+}
 // 同步頁上方：還沒連線時是「設定精靈」，連線後是「已連線＋連接其他裝置」
 const SHEETS_NEW = 'https://sheets.new';
 function setupPanel() {
@@ -1470,10 +1489,12 @@ function vSettings() {
           <button class="btn sm" type="submit">新增</button></form>
         <div class="f">收款方式選項<span class="hint" style="margin:0">${CLIENT() ? '你會用哪些方式付錢給繪師' : '你接受哪些方式收款'}，例：銀行轉帳、LINE Pay、PayPal。點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('payMethods', set.payMethods, '新增方式')}</div>
         <div class="f">款項來源選項<span class="hint" style="margin:0">點一下可以改名，按 × 刪除，按 ＋ 新增</span>${chipEditor('paySources', set.paySources, '新增來源')}</div>
+        <div class="f"><span>其他外幣</span><span class="hint" style="margin:0">內建美元、日幣、人民幣、歐元、英鎊、港幣。勾選後，記${CLIENT() ? '付' : '收'}款時也能選這些幣別（匯率一樣抓臺灣銀行牌告）。</span>
+          <div class="row" style="gap:4px 14px;flex-wrap:wrap">${M.FX_EXTRA.map((c) => `<label class="chk"><input type="checkbox" data-chg="fxExtra" data-cur="${c}" ${(set.fxExtra || []).includes(c) ? 'checked' : ''}> ${escT(M.FX_NAMES[c])}</label>`).join('')}</div></div>
         ${CLIENT() ? '' : (() => { const pc = M.paypalCfg(set); return `<div class="f"><span>PayPal 手續費（收款方式是 PayPal 時會幫你算）</span>
           <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f" style="width:110px">費率 %<input type="number" min="0" step="0.01" data-chg="ppPct" value="${pc.pct}"></label><label class="f" style="width:110px">換匯匯差 %<input type="number" min="0" step="0.01" data-chg="ppConvPct" value="${pc.conv}"></label>
-          ${[...M.FX_CURS, 'TWD'].map((c) => `<label class="f" style="width:110px">固定費 ${FX_SYM[c]}<input type="number" min="0" step="0.01" data-chg="ppFixed" data-cur="${c}" value="${pc.fixed[c] || 0}"></label>`).join('')}</div>
-          <span class="hint" style="margin:0">預設是 PayPal 台灣商家跨境收款：4.4% ＋ 固定費（US$0.30、¥40、€0.35、£0.20、NT$10），收到後換成台幣再扣約 4% 匯差（2026-05-28 公布）。人民幣 PayPal 沒有公布固定費，需要的話自己填。</span></div>`; })()}
+          ${[...M.fxCurs(set).filter((c) => c in M.PAYPAL_DEFAULT.fixed), 'TWD'].map((c) => `<label class="f" style="width:110px">固定費 ${FX_SYM[c]}<input type="number" min="0" step="0.01" data-chg="ppFixed" data-cur="${c}" value="${pc.fixed[c] || 0}"></label>`).join('')}</div>
+          <span class="hint" style="margin:0">預設是 PayPal 台灣商家跨境收款：4.4% ＋ 固定費（US$0.30、¥40、€0.35、£0.20、HK$2.35、NT$10），收到後換成台幣再扣約 4% 匯差（2026-05-28 公布）。人民幣 PayPal 沒有公布固定費，需要的話自己填。</span></div>`; })()}
         <div class="f">款項項目選項<span class="hint" style="margin:0">記一筆時可以直接點選。小費、修圖費、加購、急件費、修改加價會自動算成「額外加收」，加到總額。</span>${chipEditor('payLabels', set.payLabels, '新增項目')}</div>
       </section>
       <section class="panel col" style="gap:4px">
@@ -1482,6 +1503,7 @@ function vSettings() {
         <label class="chk"><input type="checkbox" data-chg="autostart" ${set.autostart ? 'checked' : ''}> 開機時自動開啟小工具</label>`}
         ${WEB() ? '' : `<label class="chk"><input type="checkbox" data-chg="closeToTray" ${set.closeToTray ? 'checked' : ''}> 關閉視窗時縮到右下角系統匣（才收得到提醒）</label>`}
         <label class="chk"><input type="checkbox" data-chg="privacyMode" ${set.privacyMode ? 'checked' : ''}> 隱私模式（直播、截圖時把名字、金額、圖片打碼，通知也會打碼）</label>
+        ${CLIENT() ? '' : `<label class="chk"><input type="checkbox" data-chg="noFileTips" ${set.noFileTips ? 'checked' : ''}> 不提醒放圖檔（看板和清單不顯示「缺繪圖原檔」，交付、結案時也不提醒放原檔和完成作品）</label>`}
       </section>
       ${info.portable ? `<section class="panel col">
         <h2>免安裝版</h2>
@@ -1561,6 +1583,7 @@ function vMore() {
     <a href="#/about">關於開發者</a>
     <a href="#" data-act="exportXlsx">匯出 Excel</a>
     <a href="#" data-act="exportCsv">匯出 CSV</a>
+    <a href="#" data-act="importTable">從表格匯入委託</a>
   </div>
   <p class="hint mt">製作人 肯茲｜問題回報 leihustore@gmail.com</p>`;
 }
@@ -1607,6 +1630,22 @@ function confirmBox(msg, detail, okText = '確定') {
   });
 }
 
+// 新增委託不填名字時用的共用名冊卡
+const NONAME_CLIENT = '未填委託人', NONAME_ARTIST = '未填繪師';
+// 常用項目：價目表方案在前，再來是以前記過最多次的項目名稱（附上次的金額）
+function quickTitles() {
+  const out = [], seen = new Set();
+  if (!CLIENT()) for (const t of S.db.settings.priceTemplates || []) { const n = (t.name || '').trim(); if (n && !seen.has(n)) { seen.add(n); out.push({ title: n, tpl: t.id, price: Number(t.price) || 0 }); } }
+  const cnt = new Map();
+  for (const c of S.db.commissions) {
+    const n = (c.title || '').trim(); if (!n || seen.has(n)) continue;
+    const x = cnt.get(n) || { title: n, n: 0, at: '', price: 0 };
+    x.n++; if (String(c.startDate || '') >= x.at) { x.at = String(c.startDate || ''); x.price = Number(c.price) || 0; }
+    cnt.set(n, x);
+  }
+  out.push(...[...cnt.values()].sort((a, b) => (b.n - a.n) || b.at.localeCompare(a.at)).slice(0, Math.max(0, 10 - out.length)));
+  return out;
+}
 // 合委的一列：對象、分攤金額、備註（例：付款狀況、聯絡方式）
 const collabRow = (x) => `<div class="collab-row"><input type="hidden" name="cbid" value="${esc(x.id || '')}"><input type="hidden" name="cbcid" value="${esc(x.clientId || '')}"><input type="text" name="cbname" value="${esc(x.name || '')}" maxlength="40" placeholder="合委對象" aria-label="合委對象" list="cb-dl"><input type="number" min="0" name="cbamt" value="${esc(x.amount || '')}" placeholder="分攤金額" aria-label="分攤金額"><input type="text" name="cbnote" value="${esc(x.note || '')}" maxlength="100" placeholder="備註（選填）" aria-label="備註"><button type="button" class="btn sm ghost danger" data-cbrm aria-label="移除這位">×</button></div>`;
 function formCommission(c, presetClient) {
@@ -1615,8 +1654,9 @@ function formCommission(c, presetClient) {
   c = c || { title: '', type: '', clientId: presetClient || '', startDate: M.today(), deadline: '', price: '', freeRevisions: set.freeRevisions, spec: '', license: '個人使用', portfolioOk: false, publicNote: '', notes: '', stageId: set.stages[0].id };
   const clients = S.db.clients.filter((x) => !isFriend(x) || x.id === c.clientId).sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant'));
   const tpls = CLIENT() ? [] : set.priceTemplates;
-  // 委託者帳新增委託：「快速記錄」只填必要的，「完整」才顯示全部欄位
-  const canQuick = CLIENT() && isNew;
+  // 新增委託：「快速記錄」只填必要的，「完整」才顯示全部欄位（繪師帳、委託者帳都有）
+  const canQuick = isNew;
+  const picks = isNew ? quickTitles() : [];
   const quick = canQuick && set.entryMode !== 'full';
   openModal(`<h2>${isNew ? '新增委託' : '編輯委託'}</h2>
   ${canQuick ? `<div class="seg mt" role="group" aria-label="輸入方式"><button type="button" data-entry="quick" aria-pressed="${quick}" class="${quick ? 'on' : ''}">快速記錄</button><button type="button" data-entry="full" aria-pressed="${!quick}" class="${quick ? '' : 'on'}">完整</button></div>
@@ -1627,24 +1667,26 @@ function formCommission(c, presetClient) {
     <label class="f" data-q>委託人
       <select name="clientId" data-newclient>${clients.map((cl) => `<option value="${cl.id}"${cl.id === c.clientId ? ' selected' : ''}>${esc(nickOf(cl))}${cl.name && cl.nickname ? `（${esc(cl.name)}）` : ''}</option>`).join('')}
       <option value="__new"${!c.clientId ? ' selected' : ''}>＋ 新委託人…</option></select></label>
-    <label class="f" data-newclient-box data-q>新委託人暱稱<input type="text" name="newClient" placeholder="${CLIENT() ? '輸入名字就會建立一張繪師資料卡' : '之後可以再補完整資料'}"></label>
-    <label class="f" data-q>${CLIENT() ? '委託什麼' : '項目名稱'}<input type="text" name="title" value="${esc(c.title)}" placeholder="例：VTuber 立繪拆件" required></label>
+    <label class="f" data-newclient-box data-q>新委託人暱稱（可不填）<input type="text" name="newClient" placeholder="${CLIENT() ? '輸入名字就會建立一張繪師資料卡' : '之後可以再補完整資料'}"><span class="hint" style="margin:0">不填的話會記在「${CLIENT() ? NONAME_ARTIST : NONAME_CLIENT}」底下，之後可以再改。</span></label>
+    <label class="f full" data-q>${CLIENT() ? '委託什麼' : '項目名稱'}<input type="text" name="title" value="${esc(c.title)}" placeholder="例：VTuber 立繪拆件" required>
+      ${picks.length ? `<span class="row titlepicks" style="gap:6px;margin-top:4px" aria-label="常用項目">${picks.map((x) => `<button type="button" class="tchip sm" data-titlepick="${esc(x.title)}"${x.tpl ? ` data-tplid="${esc(x.tpl)}"` : ''}>${esc(x.title)}${x.price ? ` <span class="sub">${money(x.price)}</span>` : ''}</button>`).join('')}</span>` : ''}</label>
     ${(() => {
       // 類型用一般下拉選單（不會因為已經有值就只剩篩選結果）；選「其他…」才自己輸入
       const opts = [...new Set([...set.commissionTypes, ...(c.type ? [c.type] : [])])];
       return `<label class="f">類型<select name="type" data-typesel><option value="">（不分類）</option>${opts.map((t) => `<option value="${esc(t)}"${t === c.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}<option value="__c">其他（自己輸入）…</option></select>
       <input type="text" name="typeCustom" data-typecustom placeholder="輸入類型名稱" aria-label="自訂類型" style="display:none;margin-top:6px"></label>`;
     })()}
-    <label class="f">接單日<input type="date" name="startDate" value="${esc(c.startDate)}"></label>
+    <label class="f" data-q>接單日<input type="date" name="startDate" value="${esc(c.startDate)}"></label>
     <label class="f" data-q>死線${CLIENT() ? '（可不填）' : ''}<input type="date" name="deadline" value="${esc(c.deadline)}"></label>
     <label class="f" data-q>報價金額<input type="number" min="0" name="price" value="${esc(c.price)}"></label>
-    ${canQuick ? '<label class="f" data-q>已付訂金（沒付就留空）<input type="number" min="0" name="paidNow" placeholder="例：2000"></label>' : ''}
+    ${canQuick ? `<label class="f" data-q>${CLIENT() ? '已付訂金（沒付就留空）' : '已收訂金（沒收就留空）'}<input type="number" min="0" name="paidNow" placeholder="例：2000"></label>` : ''}
     <label class="f">免費修改次數<input type="number" min="0" name="freeRevisions" value="${esc(c.freeRevisions)}"></label>
-    ${isNew ? `<label class="f">目前進度<select name="stageId">${set.stages.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>${canQuick ? '' : '<span></span>'}` : ''}
+    ${isNew ? `<label class="f" data-q>目前進度<select name="stageId">${set.stages.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+    <label class="chk full" data-q><input type="checkbox" name="doneAll"> 已經完成、款項也${CLIENT() ? '付' : '收'}清了（補登以前的委託，直接記成結案）</label>` : ''}
     <label class="f full">規格<input type="text" name="spec" value="${esc(c.spec)}" placeholder="例：全身、PSD 拆件約 60 層、4000×6000 px"></label>
     <label class="f full">授權範圍<input type="text" name="license" value="${esc(c.license)}" list="lic-dl" placeholder="例：個人使用，商用另議"><datalist id="lic-dl"><option value="個人使用"><option value="個人直播使用，商用需另議"><option value="商業使用（含周邊）"><option value="買斷"></datalist></label>
     <label class="chk full"><input type="checkbox" name="portfolioOk" ${c.portfolioOk ? 'checked' : ''}> 委託人同意完稿後放作品集</label>
-    <div class="f full"><span>合委（多人一起出錢委託）</span>
+    <div class="f full" data-qhide><span>合委（多人一起出錢委託）</span>
       <span class="hint" style="margin:0">${CLIENT() ? '和別人一起委託時，記下其他合委的人和各自分攤的金額，剩下的就是你要付的。' : '幾個人一起委託同一張時，記下其他合委的人和各自分攤的金額，剩下的算上面選的委託人。'}</span>
       <div class="col" style="gap:6px" data-cbrows>${(c.collab || []).map(collabRow).join('')}</div>
       <datalist id="cb-dl">${clients.map((cl) => `<option value="${esc(nickOf(cl))}">`).join('')}</datalist>
@@ -1660,7 +1702,7 @@ function formCommission(c, presetClient) {
       <option value="hidden"${c.publicMode === 'hidden' ? ' selected' : ''}>不放上公開排單</option></select><span class="hint" data-pm-hint></span></label>
     <label class="f">公開排單備註<input type="text" name="publicNote" value="${esc(c.publicNote)}" placeholder="會顯示在公開排單上"></label>`}
     <label class="f full" data-q>${CLIENT() ? '備註（可不填）' : '私人備註'}<textarea name="notes" placeholder="${CLIENT() ? '例：Discord 談的，要加手勢' : ''}">${esc(c.notes)}</textarea></label>
-    <div class="foot full"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">${isNew ? '建立' : '儲存'}</button></div>
+    <div class="foot full"><button type="button" class="btn" data-act="close">取消</button>${isNew ? '<button class="btn" type="submit" data-more title="建立後清空表單，馬上記下一筆">建立並再記一筆</button>' : ''}<button class="btn pri" type="submit">${isNew ? '建立' : '儲存'}</button></div>
   </form>`, {
     wide: false,
     onOpen: (root) => {
@@ -1707,6 +1749,17 @@ function formCommission(c, presetClient) {
         if (['商業案', 'Commercial'].includes(getType()) && pm.value === 'nick' && f.publicMode) { pm.value = 'anon'; hint.textContent = tr('商業案已自動改為匿名顯示，可以再自己調整'); }
       };
       tSel.addEventListener('change', () => { showCus(); onType(); }); tCus.addEventListener('input', onType);
+      const moreBtn = root.querySelector('[data-more]');
+      if (moreBtn) { moreBtn.addEventListener('click', () => { f.dataset.more = '1'; }); root.querySelector('.foot .btn.pri').addEventListener('click', () => { delete f.dataset.more; }); }
+      // 常用項目：點一下填進項目名稱；是價目表方案就套用方案，否則沿用上次同名委託的類型和金額
+      root.querySelectorAll('[data-titlepick]').forEach((b) => b.addEventListener('click', () => {
+        const tp = b.dataset.tplid && root.querySelector('[data-tpl]');
+        f.title.value = b.dataset.titlepick;
+        if (tp) { tp.value = b.dataset.tplid; tp.dispatchEvent(new Event('change')); return; }
+        const last = S.db.commissions.filter((x) => (x.title || '').trim() === b.dataset.titlepick).sort((a, b2) => String(b2.startDate || '').localeCompare(String(a.startDate || '')))[0];
+        if (last) { if (last.type && !getType()) setType(last.type); if (last.price && !f.price.value) f.price.value = last.price; onType(); }
+        root.querySelectorAll('[data-titlepick]').forEach((x) => x.classList.toggle('on', x === b));
+      }));
       const tsel = root.querySelector('[data-tpl]');
       if (tsel) tsel.addEventListener('change', () => {
         const t = tpls.find((x) => x.id === tsel.value); if (!t) return;
@@ -1725,14 +1778,21 @@ function formCommission(c, presetClient) {
         toast(`已套用「${t.name}」`);
       });
     },
-    onSubmit: async (fd) => {
+    onSubmit: async (fd, form) => {
       let clientId = fd.get('clientId');
       if (clientId === '__new') {
         const nick = String(fd.get('newClient') || '').trim();
-        if (!nick) { toast('請填新委託人的暱稱'); return false; }
-        const cl = { id: uid(), name: '', nickname: nick, tags: [], socials: [], contacts: [], replyTime: '', notes: '', refs: [], refItems: [], logs: [], createdAt: M.today(), queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' };
-        S.db.clients.push(cl); clientId = cl.id;
+        // 不填名字：記在共用的「未填委託人」底下（只建一次）
+        const noName = CLIENT() ? NONAME_ARTIST : NONAME_CLIENT;
+        const same = !nick && S.db.clients.find((x) => x.noName && x.nickname === noName && !x.name && !isFriend(x));
+        if (same) clientId = same.id;
+        else {
+          const cl = { id: uid(), name: '', nickname: nick || noName, tags: [], socials: [], contacts: [], replyTime: '', notes: '', refs: [], refItems: [], logs: [], createdAt: M.today(), queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' };
+          if (!nick) cl.noName = true;
+          S.db.clients.push(cl); clientId = cl.id;
+        }
       }
+      const more = isNew && !!(form && form.dataset.more);
       const target = isNew ? { id: uid(), code: await api.nextCode(), milestones: [], payments: [], revisions: [], refs: [], refItems: [], finals: [], sourceFiles: [], closed: false, createdAt: M.today() } : c;
       Object.assign(target, {
         clientId, title: String(fd.get('title') || '').trim(), type: String((fd.get('type') === '__c' ? fd.get('typeCustom') : fd.get('type')) || '').trim(),
@@ -1751,11 +1811,21 @@ function formCommission(c, presetClient) {
           const ds = M.depositStage(S.db);
           if (ds && set.stages.indexOf(ds) > set.stages.findIndex((x) => x.id === target.stageId)) target.stageId = ds.id;
         }
+        // 補登以前的委託：剩下的款項記成已收、直接結案（日期用死線或接單日）
+        if (fd.get('doneAll')) {
+          const when = target.deadline || target.startDate || M.today();
+          const rest = M.unpaid(target);
+          if (rest > 0) target.payments.push({ id: uid(), label: paidNow > 0 ? '尾款' : '全額', amount: rest, method: '', date: when, status: 'paid', proof: null, source: '', account: '', payer: '', note: '' });
+          if (paidNow > 0) target.payments[0].date = target.startDate || when;
+          const last = set.stages.filter((x) => x.done).pop(); if (last) target.stageId = last.id;
+          target.closed = true; target.closedAt = when; target.deliveredAt = when;
+        }
         S.db.commissions.push(target);
       }
       touch(target);
       S.modal = null;
       await commit(isNew ? '已建立委託' : '已儲存');
+      if (more) { formCommission(null, clientId); toast(`已建立「${target.title}」，可以接著記下一筆`); return false; }
       if (isNew) go(`#/c/${target.id}`);
     }
   });
@@ -1861,8 +1931,8 @@ function collabPanel(c, price) {
     </tbody></table>${out > price ? '<div class="hint badc">其他人分攤的合計比總價還多，請檢查金額。</div>' : ''}</div>`;
 }
 // ───────── 外幣換算（臺灣銀行牌告）與 PayPal 手續費 ─────────
-const FX_SYM = { TWD: 'NT$', USD: 'US$', JPY: '¥', CNY: 'CN¥', EUR: '€', GBP: '£' };
-const fxNum = (n, cur) => (cur === 'JPY' ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const FX_SYM = { TWD: 'NT$', USD: 'US$', JPY: '¥', CNY: 'CN¥', EUR: '€', GBP: '£', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$', KRW: '₩', THB: '฿', MYR: 'RM', NZD: 'NZ$', CHF: 'CHF', SEK: 'kr', PHP: '₱', IDR: 'Rp', VND: '₫', ZAR: 'R' };
+const fxNum = (n, cur) => (['JPY', 'KRW', 'IDR', 'VND'].includes(cur) ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fxMoney = (n, cur) => `${FX_SYM[cur] || cur} ${fxNum(n, cur)}`;
 // 收付款清單上的小字：外幣原額、匯率、手續費
 function fxLine(p) {
@@ -1876,7 +1946,7 @@ function fxBox(p) {
   const cfg = M.paypalCfg(S.db.settings);
   return `<div class="f full fxbox" data-q>
     <span>幣別</span>
-    <div class="seg fxseg" role="group" aria-label="幣別">${['TWD', ...M.FX_CURS].map((c) => `<button type="button" data-fxcur="${c}" class="${c === cur ? 'on' : ''}" aria-pressed="${c === cur}">${escT(M.FX_NAMES[c])}</button>`).join('')}</div>
+    <div class="seg fxseg" role="group" aria-label="幣別">${['TWD', ...M.fxCurs(S.db.settings, cur)].map((c) => `<button type="button" data-fxcur="${c}" class="${c === cur ? 'on' : ''}" aria-pressed="${c === cur}">${escT(M.FX_NAMES[c])}</button>`).join('')}</div>
     <input type="hidden" name="currency" value="${cur}">
     <div class="fxrow" data-fxrow ${cur === 'TWD' ? 'hidden' : ''}>
       <label class="f">外幣金額<input type="number" min="0" step="any" name="fxAmount" value="${esc(p.fxAmount || '')}" placeholder="例：100"></label>
@@ -3305,6 +3375,169 @@ async function importCardAs(p, group, addTags) {
   });
   return true;
 }
+// ───────── 從表格匯入委託 ─────────
+// 第 1 步：說明＋選檔／貼上／下載範例檔；第 2 步：確認欄位對應與預覽；匯入後可以復原這一次
+function formImport() {
+  const who = CLIENT() ? '繪師' : '委託人';
+  openModal(`<h2>從表格匯入委託</h2>
+    <p class="hint" style="margin:6px 0 0;line-height:1.8">手邊有一堆以前的委託記在 Google 表格或 Excel 裡，可以一次匯進來：</p>
+    <ol class="guide" style="line-height:1.8;margin:6px 0">
+      <li>第一列放欄位名稱，一列一筆委託。欄位名稱不用完全一樣，程式會自動猜，猜錯可以改。可以有：<b>${who}、項目、類型、報價、已${CLIENT() ? '付' : '收'}金額、接單日、死線、進度、備註、編號</b>。只有「項目」一定要填。</li>
+      <li>不知道怎麼排的話，先<b>下載範例檔</b>，照著改，或把你的資料貼進去。</li>
+      <li>在 Google 表格或 Excel 選取整個範圍（含第一列）按 Ctrl+C，回到這裡在下面的框框按 Ctrl+V；也可以直接選 Excel／CSV 檔。</li>
+    </ol>
+    <div class="row" style="gap:8px"><button type="button" class="btn" data-impsample>⬇ 下載範例檔（Excel）</button><button type="button" class="btn pri" data-impfile>選擇 Excel／CSV 檔…</button></div>
+    <form class="col mt" style="gap:8px">
+      <label class="f">或貼上表格內容<textarea name="paste" rows="6" placeholder="${who}	項目	報價	接單日
+阿柚	頭像	1800	2026/3/2" style="font-family:inherit"></textarea></label>
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">下一步</button></div>
+    </form>`, {
+    onOpen: (root) => {
+      const ta = root.querySelector('[name=paste]');
+      ta.addEventListener('paste', () => setTimeout(() => { if (Sheets.parseDelimited(ta.value).length > 1) impStep2(Sheets.parseDelimited(ta.value)); }, 30));
+      root.querySelector('[data-impsample]').addEventListener('click', async () => { const r = await api.importSample(); if (r && r.ok && r.path) toast('已存好範例檔，改好後回來選檔或貼上', 5000); });
+      root.querySelector('[data-impfile]').addEventListener('click', async () => {
+        const r = await api.importTable();
+        if (!r || !r.ok) { if (r && r.error) toast(r.error, 5000); return; }
+        const rows = r.rows ? r.rows.map((x) => x.map((v) => String(v == null ? '' : v).trim())).filter((x) => x.some(Boolean)) : Sheets.parseDelimited(r.text);
+        if (rows.length < 2) { toast('檔案裡至少要有欄位名稱和一筆資料'); return; }
+        impStep2(rows, r.name);
+      });
+    },
+    onSubmit: (fd) => {
+      const rows = Sheets.parseDelimited(fd.get('paste'));
+      if (rows.length < 2) { toast('請貼上含第一列欄位名稱的表格（至少兩列）'); return false; }
+      setTimeout(() => impStep2(rows), 0);
+    }
+  });
+}
+function impStep2(rows, fileName) {
+  const head = rows[0], body = rows.slice(1);
+  const st = S.imp = { head, body, fileName, map: Sheets.guessImportMap(head), opts: { noName: CLIENT() ? NONAME_ARTIST : NONAME_CLIENT, doneIfPaid: true, skipDup: true } };
+  impRender(st);
+}
+function impRender(st) {
+  const who = CLIENT() ? '繪師' : '委託人';
+  const plan = Sheets.planImport(S.db, st.body, st.map, st.opts);
+  const fields = Sheets.IMPORT_FIELDS.map(([k, n]) => [k, k === 'client' ? `${who}暱稱` : n]);
+  const letter = (i) => (i < 26 ? String.fromCharCode(65 + i) : 'A' + String.fromCharCode(65 + i - 26));
+  const sample = (i) => [...new Set(st.body.map((r) => r[i]).filter(Boolean))].slice(0, 3).join('、');
+  const stName = (id) => (S.db.settings.stages.find((x) => x.id === id) || S.db.settings.stages[0]).name;
+  const after = (x) => x.skip ? `<span class="warnc">${escT(x.skip)}，會跳過</span>` : `${x.closed ? '結案' : esc(stName(x.stageId || ''))}・${x.paid ? `已${CLIENT() ? '付' : '收'} ${money(x.paid)}` : `未${CLIENT() ? '付' : '收'}`}`;
+  const tag = (x) => x.skip ? '' : x.noName ? `<span class="tag">${esc(x.nick)}</span>` : x.newClient ? '<span class="tag warn">新增</span>' : '<span class="tag pri">已有</span>';
+  const noTitle = !st.map.includes('title') && !st.map.includes('type');
+  openModal(`<h2>從表格匯入委託</h2>
+    <p class="sub" style="margin:4px 0 0">${st.fileName ? `${esc(st.fileName)}｜` : ''}讀到 ${st.body.length} 列、${st.head.length} 個欄位。第一列當成欄位名稱。</p>
+    <h3 style="margin:14px 0 6px">每一欄對應到</h3>
+    <div class="impmap">${st.head.map((h, i) => `<div class="impcol"><b>${letter(i)}｜${esc(h || '（空白）')}</b><span class="sub">${esc(sample(i)) || '—'}</span>
+      <select data-impmap="${i}" aria-label="${esc(h)} 對應到"><option value="">（不匯入）</option>${fields.map(([k, n]) => `<option value="${k}"${st.map[i] === k ? ' selected' : ''}>${escT(n)}</option>`).join('')}</select></div>`).join('')}</div>
+    ${noTitle ? '<div class="warnpanel mt" style="padding:8px 12px">至少要有一欄對應到「項目名稱」。</div>' : ''}
+    <div class="row mt" style="gap:6px 18px;flex-wrap:wrap">
+      <label class="chk"><input type="checkbox" data-impopt="noNameOn" ${st.opts.noName ? 'checked' : ''}> 沒填${who}的，記在「${esc(CLIENT() ? NONAME_ARTIST : NONAME_CLIENT)}」</label>
+      <label class="chk"><input type="checkbox" data-impopt="doneIfPaid" ${st.opts.doneIfPaid ? 'checked' : ''}> 款項${CLIENT() ? '付' : '收'}清的直接記成結案（補登以前的委託）</label>
+      <label class="chk"><input type="checkbox" data-impopt="skipDup" ${st.opts.skipDup ? 'checked' : ''}> 跳過看起來重複的（同${who}＋同項目＋同接單日）</label>
+    </div>
+    <h3 style="margin:14px 0 6px">預覽${plan.items.length > 8 ? '（前 8 筆）' : ''}</h3>
+    <div class="scroll-x"><table class="t" style="min-width:620px"><thead><tr><th>${who}</th><th>項目</th><th>報價</th><th>接單日</th><th>匯入後</th><th>名冊</th></tr></thead><tbody>
+      ${plan.items.slice(0, 8).map((x) => `<tr><td>${x.noName ? '<span class="sub">（未填）</span>' : esc(x.nick)}</td><td>${x.title ? esc(x.title) : '<span class="sub">—</span>'}</td><td>${x.price ? money(x.price) : '—'}</td><td>${x.start ? esc(x.start) : `<span class="sub">${escT('（今天）')}</span>`}</td><td>${after(x)}</td><td>${tag(x)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="hint">共 ${plan.items.length} 筆：會新增 ${plan.count} 筆委託${plan.skipped ? `、跳過 ${plan.skipped} 筆` : ''}${plan.newClients ? `；名冊會新增 ${plan.newClients} 位${who}` : ''}。匯入後如果發現不對，可以馬上按「復原這次匯入」。</p>
+    <form><div class="foot"><button type="button" class="btn" data-impback>上一步</button><button class="btn pri" type="submit" ${plan.count && !noTitle ? '' : 'disabled'}>匯入 ${plan.count} 筆委託</button></div></form>`, {
+    wide: true,
+    onOpen: (root) => {
+      root.querySelectorAll('[data-impmap]').forEach((sel) => sel.addEventListener('change', () => {
+        const i = Number(sel.dataset.impmap);
+        if (sel.value) st.map = st.map.map((k, j) => (j !== i && k === sel.value ? '' : k));
+        st.map[i] = sel.value; impRender(st);
+      }));
+      root.querySelectorAll('[data-impopt]').forEach((cb) => cb.addEventListener('change', () => {
+        if (cb.dataset.impopt === 'noNameOn') st.opts.noName = cb.checked ? (CLIENT() ? NONAME_ARTIST : NONAME_CLIENT) : '';
+        else st.opts[cb.dataset.impopt] = cb.checked;
+        impRender(st);
+      }));
+      root.querySelector('[data-impback]').addEventListener('click', () => formImport());
+    },
+    onSubmit: async () => { await impApply(st); return false; }
+  });
+}
+async function impApply(st) {
+  const plan = Sheets.planImport(S.db, st.body, st.map, st.opts);
+  const set = S.db.settings;
+  const added = { comms: [], clients: [] };
+  const findClient = (x) => x.noName
+    ? S.db.clients.find((c) => c.noName && c.nickname === x.nick && !c.name && !isFriend(c))
+    : S.db.clients.find((c) => (c.nickname || c.name || '').trim() === x.nick);
+  for (const x of plan.items) {
+    if (x.skip) continue;
+    if (!x.nick) continue;
+    let cl = findClient(x);
+    if (!cl) {
+      cl = { id: uid(), name: '', nickname: x.nick, tags: [], socials: [], contacts: [], replyTime: '', notes: '', refs: [], refItems: [], logs: [], createdAt: M.today(), queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' };
+      if (x.noName) cl.noName = true;
+      S.db.clients.push(cl); added.clients.push(cl.id);
+    }
+    const code = x.code || M.nextCode(S.db);
+    const c = M.normalizeDb({ commissions: [{ id: uid(), code, clientId: cl.id, title: x.title, type: x.type, startDate: x.start || M.today(), deadline: x.deadline, price: x.price, freeRevisions: set.freeRevisions, notes: x.notes, license: '', stageId: x.stageId || set.stages[0].id, createdAt: M.today() }] }, S.db.book).commissions[0];
+    if (x.paid > 0) {
+      const full = x.paid >= x.price && x.price > 0;
+      c.payments.push({ id: uid(), label: full ? '全額' : '訂金', amount: x.paid, method: '', date: c.startDate, status: 'paid', proof: null, source: '', account: '', payer: '', note: '' });
+    }
+    if (x.closed) { const when = x.deadline || c.startDate; c.closed = true; c.closedAt = when; c.deliveredAt = when; }
+    if (x.type && !set.commissionTypes.includes(x.type)) set.commissionTypes.push(x.type);
+    touch(c); S.db.commissions.push(c); added.comms.push(c.id);
+  }
+  S.lastImport = added;
+  S.modal = null;
+  await commit(`已匯入 ${added.comms.length} 筆委託`);
+  openModal(`<h2>✓ 已匯入 ${added.comms.length} 筆委託</h2>
+    <p class="sub" style="line-height:1.7">${added.clients.length ? `名冊新增了 ${added.clients.length} 位。` : ''}沒填${CLIENT() ? '繪師' : '委託人'}的委託可以之後到名冊的「${esc(CLIENT() ? NONAME_ARTIST : NONAME_CLIENT)}」按「把委託改給別人…」整理。</p>
+    <form><div class="foot"><button type="button" class="btn danger" data-impundo style="margin-right:auto">復原這次匯入</button><button class="btn pri" type="submit">完成</button></div></form>`, {
+    onOpen: (root) => root.querySelector('[data-impundo]').addEventListener('click', async () => {
+      const a = S.lastImport; if (!a) return;
+      if (!(await confirmBox('要復原這次匯入嗎？', `會刪掉剛剛匯入的 ${a.comms.length} 筆委託${a.clients.length ? `和新增的 ${a.clients.length} 位` : ''}。`, '復原'))) return;
+      const cs = new Set(a.comms), ks = new Set(a.clients.filter((id) => !S.db.commissions.some((c) => c.clientId === id && !cs.has(c.id))));
+      S.db.commissions = S.db.commissions.filter((c) => !cs.has(c.id));
+      S.db.clients = S.db.clients.filter((c) => !ks.has(c.id));
+      S.lastImport = null; S.modal = null; closeModal();
+      await commit('已復原這次匯入');
+    }),
+    onSubmit: () => { go('#/overview'); }
+  });
+}
+// 名冊：勾選幾筆委託，一次改到別的委託人底下（例：整理「未填委託人」）
+function formMoveComms(id) {
+  const from = client(id); if (!from) return;
+  const cs = S.db.commissions.filter((c) => c.clientId === id).sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')));
+  const others = S.db.clients.filter((x) => x.id !== id && !isFriend(x)).sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant'));
+  const who = CLIENT() ? '繪師' : '委託人';
+  openModal(`<h2>把「${esc(nickOf(from))}」的委託改給別人</h2>
+    <form class="col mt" style="gap:10px">
+      <div class="between"><b>勾選要改的委託</b><label class="chk"><input type="checkbox" data-mvall> 全選</label></div>
+      <div class="mvlist">${cs.map((c) => `<label class="chk"><input type="checkbox" name="c" value="${c.id}"> <span class="grow">${esc(c.title || c.type || '（未命名）')}</span> <span class="sub">${esc(c.startDate || '')}｜${money(M.totalDue(c))}${c.closed ? '｜結案' : ''}</span></label>`).join('')}</div>
+      <label class="f">改給哪一位${who}<select name="to" data-mvto>${others.map((x) => `<option value="${x.id}">${esc(nickOf(x))}${x.name && x.nickname ? `（${esc(x.name)}）` : ''}</option>`).join('')}<option value="__new"${others.length ? '' : ' selected'}>＋ 新${who}…</option></select></label>
+      <label class="f" data-mvnew>新${who}暱稱<input type="text" name="nick" maxlength="40"></label>
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">改過去</button></div>
+    </form>`, {
+    onOpen: (root) => {
+      const all = root.querySelector('[data-mvall]'), boxes = () => [...root.querySelectorAll('[name=c]')];
+      all.addEventListener('change', () => boxes().forEach((b) => { b.checked = all.checked; }));
+      const sel = root.querySelector('[data-mvto]'), nb = root.querySelector('[data-mvnew]');
+      const upd = () => { nb.style.display = sel.value === '__new' ? '' : 'none'; }; sel.addEventListener('change', upd); upd();
+    },
+    onSubmit: async (fd) => {
+      const ids = fd.getAll('c'); if (!ids.length) { toast('請先勾選要改的委託'); return false; }
+      let to = fd.get('to');
+      if (to === '__new') {
+        const nick = String(fd.get('nick') || '').trim(); if (!nick) { toast(`請填新${who}的暱稱`); return false; }
+        const cl = { id: uid(), name: '', nickname: nick, tags: [], socials: [], contacts: [], replyTime: '', notes: '', refs: [], refItems: [], logs: [], createdAt: M.today(), queueUrl: '', priceUrl: '', terms: '', payMethods: [], openStatus: '' };
+        S.db.clients.push(cl); to = cl.id;
+      }
+      for (const c of S.db.commissions) if (ids.includes(c.id)) { c.clientId = to; touch(c); }
+      S.modal = null;
+      await commit(`已把 ${ids.length} 筆委託改給「${nickOf(client(to))}」`);
+    }
+  });
+}
 // 名冊：把一筆的資料搬到另一筆（例：先手動建了 A，後來又用 A 的名片代碼匯入一筆）
 function formMergeClient(id) {
   const from = client(id); if (!from) return;
@@ -3981,7 +4214,7 @@ const A = {
     if (!c.closed) {
       const warn = [];
       if (M.unpaid(c) > 0) warn.push(`還有 ${money(M.unpaid(c))} 未收`);
-      if (!c.sourceFiles.length && !CLIENT()) warn.push('還沒有放繪圖原檔備份');
+      if (!c.sourceFiles.length && FILE_TIPS()) warn.push('還沒有放繪圖原檔備份');
       if (warn.length && !(await confirmBox('確定要結案嗎？', warn.join('；'), '仍要結案'))) return;
       closeCommission(c);
     } else { c.closed = false; c.closedAt = ''; }
@@ -4015,6 +4248,8 @@ const A = {
     } catch (e) { S.worksBusy = ''; render(); toast('抓取失敗：' + e.message, 5000); }
   },
   mergeClient: (el) => formMergeClient(el.dataset.id),
+  moveComms: (el) => formMoveComms(el.dataset.id),
+  importTable: () => formImport(),
   delClient: async (el) => {
     const cl = client(el.dataset.id);
     if (!cl) return;
@@ -4279,6 +4514,8 @@ const C = {
   },
   unpaidRemindDays: async (el) => { S.db.settings.unpaidRemindDays = Math.max(0, Number(el.value) || 0); await commit('已儲存'); },
   privacyMode: async (el) => { await api.setPrivacy(el.checked); S.db.settings.privacyMode = el.checked; render(); },
+  fxExtra: async (el) => { const cur = el.dataset.cur, l = (S.db.settings.fxExtra || []).filter((c) => c !== cur); if (el.checked) l.push(cur); S.db.settings.fxExtra = l; await commit('已儲存'); },
+  noFileTips: async (el) => { S.db.settings.noFileTips = el.checked; await commit('已儲存'); },
   autoUpdateCheck: async (el) => { S.db.settings.autoUpdateCheck = el.checked; await commit(); },
   updateMode: async (el) => { S.db.settings.autoUpdateCheck = el.value !== 'off'; S.db.settings.updateMode = el.value === 'auto' ? 'auto' : 'notify'; await commit('已儲存'); if (el.value !== 'off' && api.checkUpdate) api.checkUpdate(); },
   updateUrl: async (el) => { S.db.settings.updateUrl = el.value.trim(); await commit('已儲存'); },
@@ -4431,6 +4668,7 @@ document.addEventListener('submit', async (e) => {
     S.cloud = await api.cloudGet(); S.view.syncPath = ''; render();
     toast('✓ 已連上你的 Google 試算表，開始同步…', 5000);
     A.runCloud();
+    if (!S.db.settings.sheetTipShown) { S.db.settings.sheetTipShown = true; await commit(); sheetFirstTip(); }
     return;
   }
   if (f.dataset.form === 'cloudCode') {
@@ -4503,7 +4741,7 @@ document.addEventListener('drop', async (e) => {
 window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; render(); $('#view').scrollTop = 0; });
 
 // 程式更新後：如果這一版需要較新的同步腳本，跳提示帶使用者去更新（每台裝置、每個版本只主動提醒一次）
-const SCRIPT_VER = 13;
+const SCRIPT_VER = 14;
 async function afterUpdateScriptCheck() {
   let last = ''; try { last = localStorage.getItem('al-lastver') || ''; } catch (e) { /* 讀不到就當第一次 */ }
   const now = (S.info && S.info.version) || '';
@@ -4525,7 +4763,8 @@ async function afterUpdateScriptCheck() {
 const SCRIPT_NEEDS = [
   { v: 9, t: '發布作品集／設定網頁' },
   { v: 12, t: '作品集網頁放 GIF 動圖（網頁上限 20MB）' },
-  { v: 13, t: '手機版抓臺灣銀行匯率、自訂縮網址' }
+  { v: 13, t: '手機版抓臺灣銀行匯率、自訂縮網址' },
+  { v: 14, t: '自動刪掉試算表裡空白的「工作表1」，把公開排單表排在最前面' }
 ];
 // ───────── 啟動 ─────────
 (async () => {

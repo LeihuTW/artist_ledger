@@ -95,7 +95,7 @@ function defaultSettings(book) {
       url: '',
       token: '',
       auto: true,
-      sheets: { public: true, internal: true, payments: true, clients: false },
+      sheets: { public: true, internal: true, payments: true, clients: false, stats: true },
       maskNames: false,
       statusText: '接單中'
     },
@@ -509,8 +509,17 @@ function mergeDbs(local, remote) {
 
 // ───────── 外幣與 PayPal 手續費 ─────────
 // 外幣金額換成新台幣：匯率用臺灣銀行牌告（每 1 單位外幣幾元新台幣）
-const FX_CURS = ['USD', 'JPY', 'CNY', 'EUR', 'GBP'];
-const FX_NAMES = { TWD: '新台幣', USD: '美元', JPY: '日幣', CNY: '人民幣', EUR: '歐元', GBP: '英鎊' };
+const FX_CURS = ['USD', 'JPY', 'CNY', 'EUR', 'GBP', 'HKD'];
+// 臺灣銀行牌告有的其他幣別：在「設定 › 幣別」勾選後才出現在記帳畫面
+const FX_EXTRA = ['AUD', 'CAD', 'SGD', 'KRW', 'THB', 'MYR', 'NZD', 'CHF', 'SEK', 'PHP', 'IDR', 'VND', 'ZAR'];
+const FX_NAMES = { TWD: '新台幣', USD: '美元', JPY: '日幣', CNY: '人民幣', EUR: '歐元', GBP: '英鎊', HKD: '港幣', AUD: '澳幣', CAD: '加拿大幣', SGD: '新加坡幣', KRW: '韓元', THB: '泰銖', MYR: '馬來西亞令吉', NZD: '紐西蘭幣', CHF: '瑞士法郎', SEK: '瑞典克朗', PHP: '菲律賓披索', IDR: '印尼盾', VND: '越南盾', ZAR: '南非幣' };
+// 這台帳本要顯示的外幣：內建的＋設定裡勾選的（keep：正在編輯的那筆用的幣別，取消勾選後也要看得到）
+function fxCurs(s, keep) {
+  const extra = ((s && s.fxExtra) || []).filter((c) => FX_EXTRA.includes(c));
+  const out = [...FX_CURS, ...FX_EXTRA.filter((c) => extra.includes(c))];
+  if (keep && keep !== 'TWD' && !out.includes(keep)) out.push(keep);
+  return out;
+}
 // 匯率種類：收外幣換台幣＝銀行買入；付外幣（買外幣）＝銀行賣出
 const FX_KINDS = [['spotBuy', '即期買入'], ['spotSell', '即期賣出'], ['cashBuy', '現金買入'], ['cashSell', '現金賣出']];
 // 臺灣銀行 https://rate.bot.com.tw/xrt/fltxt/0/day 的純文字：每行「幣別 本行買入 現金 即期 遠期… 本行賣出 現金 即期 遠期…」
@@ -527,7 +536,7 @@ function parseBotRates(text) {
   return out;
 }
 // PayPal 商家收款（跨境）：4.4% ＋ 固定費（依幣別）；收到後換成台幣再加 4% 匯差。數字取自 PayPal 台灣商家費用頁（2026-05-28 更新），設定裡可以改
-const PAYPAL_DEFAULT = { pct: 4.4, conv: 4, fixed: { USD: 0.3, JPY: 40, CNY: 0, EUR: 0.35, GBP: 0.2, TWD: 10 } };
+const PAYPAL_DEFAULT = { pct: 4.4, conv: 4, fixed: { USD: 0.3, JPY: 40, CNY: 0, EUR: 0.35, GBP: 0.2, HKD: 2.35, AUD: 0.3, CAD: 0.3, SGD: 0.5, NZD: 0.45, CHF: 0.55, SEK: 3.25, THB: 11, MYR: 2, PHP: 15, TWD: 10 } };
 function paypalCfg(s) {
   const c = (s && s.paypal) || {};
   const fx = Object.assign({}, PAYPAL_DEFAULT.fixed, c.fixed || {});
@@ -547,7 +556,7 @@ const API = {
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
   stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
   clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs,
-  FX_CURS, FX_NAMES, FX_KINDS, parseBotRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut
+  FX_CURS, FX_EXTRA, fxCurs, FX_NAMES, FX_KINDS, parseBotRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Model = API;
 })();

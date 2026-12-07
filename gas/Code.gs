@@ -32,8 +32,9 @@ function doPost(e) {
       if (body.action === 'caseSave') return out_(caseSave_(body.items || [], body.remove || []));
       (body.sheets || []).forEach(function (sh) { writeSheet_(ss, sh); });
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
+      if ((body.sheets || []).length) tidy_(ss, body.sheets[0].name);
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 13 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 14 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -76,7 +77,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 13, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 14, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -139,6 +140,23 @@ function writeSheet_(ss, sh) {
   ws.autoResizeColumns(1, width);
 }
 
+// 整理試算表：Google 開新試算表時自帶的空白「工作表1」刪掉，把第一個同步的表格（通常是公開排單表）排到最前面。
+// 只在空白頁還在的時候做一次；之後使用者自己調的分頁順序不會被改。
+var BLANK_NAMES = ['工作表1', 'Sheet1', '工作表 1', 'シート1'];
+function tidy_(ss, firstName) {
+  try {
+    var all = ss.getSheets(), blank = null, visible = 0;
+    all.forEach(function (w) {
+      if (!w.isSheetHidden()) visible++;
+      if (!blank && BLANK_NAMES.indexOf(w.getName()) >= 0 && w.getLastRow() === 0 && w.getLastColumn() === 0) blank = w;
+    });
+    if (!blank || visible < 2) return;
+    ss.deleteSheet(blank);
+    var first = ss.getSheetByName(firstName);
+    if (first) { ss.setActiveSheet(first); ss.moveActiveSheet(1); }
+  } catch (e) { /* 整理失敗不影響同步 */ }
+}
+
 function out_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -177,7 +195,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 13 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 14 };
 }
 function caseGet_(key) {
   var d = findCase_(key);

@@ -424,6 +424,24 @@ window.api = {
     XLSX.writeFile(wb, (window.I18N ? window.I18N.L('委託紀錄-') : '委託紀錄-') + `${M.today()}.xlsx`);
     return { ok: true };
   },
+  importTable: async () => {
+    const [f] = await pick({ single: true }); if (!f) return { ok: false };
+    if (f.size > 20 * 1024 * 1024) return { ok: false, error: '檔案太大（超過 20MB）' };
+    if (/\.(csv|tsv|txt)$/i.test(f.name)) return { ok: true, name: f.name, text: await f.text() };
+    if (!window.XLSX) return { ok: false, error: '這個版本不能讀 Excel 檔，請改用 CSV 或直接貼上' };
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      return { ok: true, name: f.name, rows: XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }) };
+    } catch (e) { return { ok: false, error: '讀不到這個檔案：' + e.message }; }
+  },
+  importSample: async () => {
+    if (!window.XLSX) return { ok: false };
+    const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(Sh.IMPORT_SAMPLE);
+    ws['!cols'] = Sh.IMPORT_SAMPLE[0].map((h, i) => ({ wch: [10, 18, 14, 8, 10, 12, 12, 8, 24][i] || 12 }));
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    XLSX.writeFile(wb, (window.I18N ? window.I18N.L('委託匯入範例') : '委託匯入範例') + '.xlsx');
+    return { ok: true };
+  },
   exportCsv: async () => {
     const sh = Sh.csvSheet(cur());
     const e = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

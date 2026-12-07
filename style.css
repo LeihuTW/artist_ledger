@@ -178,7 +178,7 @@ details summary{cursor:pointer}
 .plist{padding:9px 0;border-top:1px solid var(--line2);color:var(--ink);text-decoration:none}
 .plist:first-child{border-top:0}
 .plist:hover{text-decoration:none;color:var(--pri-d)}
-form.qmode > label.f:not([data-q]), form.qmode > label.chk:not([data-q]), form.qmode > .hint, form.qmode > span:empty{display:none}
+form.qmode > label.f:not([data-q]), form.qmode > label.chk:not([data-q]), form.qmode > .hint, form.qmode > span:empty, form.qmode > [data-qhide]{display:none}
 #tabs{display:none}
 .more-list{display:flex;flex-direction:column;gap:8px}
 .more-list a{display:flex;align-items:center;min-height:52px;padding:0 16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;color:var(--ink);font-size:15px}
@@ -526,3 +526,9 @@ body.dragging-now,body.dragging-now *{cursor:grabbing!important;user-select:none
 .arx .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arxt{width:30px;height:30px;border-radius:5px;background:var(--soft);display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--mute);flex:none}
 body.privacy .arx img,body.privacy .arsh img{filter:blur(10px)}
+.mvlist{max-height:46vh;overflow:auto;border:1px solid var(--line2);border-radius:8px;padding:4px 10px}
+.mvlist .chk{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line2)}
+.mvlist .chk:last-child{border-bottom:0}
+.impmap{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.impcol{border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:4px;font-size:12.5px;min-width:0}
+.impcol .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
