@@ -828,6 +828,10 @@ const EN = {
 "刪除這筆": "Delete this",
 "刪除這筆參考": "Delete this reference",
 "刪除階段「": "Delete stage “",
+"已刪除階段「": "Deleted stage “",
+"移好並刪除「": "Move and delete “",
+"先勾選要一起移的委託": "Select the commissions to move together",
+"請先勾選要移的委託": "Select the commissions to move first",
 "刪除階段日期": "Delete stage date",
 "到 Google 雲端硬碟新增一份空白的 Google 試算表，名稱隨意（例：委託進度）。": "In Google Drive, create a blank Google Sheet with any name (e.g. Commission progress).",
 "到「委託人名冊」按「貼上名片代碼」，或直接在這裡貼上。": "Go to “Clients” and click “Paste card code”, or paste it here.",
@@ -2301,6 +2305,10 @@ const days = (n) => pl(n, 'day');
 
 // 數字＋單位的句子先用規則處理（字典只能換固定字串）
 const RULES = [
+  [/案件數量：(\d+)/g, (m, n) => `Cases: ${n}`],
+  [/這個階段還有 (\d+) 筆委託，可以全選後一次移到同一個階段，也可以替每一筆各別點選。/g, (m, n) => `${pl(n, 'commission')} still in this stage. Select all to move them to one stage at once, or pick a stage for each one.`],
+  [/已勾選 (\d+) 筆，點下方階段就把勾選的全部移過去：/g, (m, n) => `${n} selected. Tap a stage below to move all selected ones there:`],
+  [/，(\d+) 筆委託已移好/g, (m, n) => `; ${pl(n, 'commission')} moved`],
   [/已複製第 (\d+) 段，貼到對應的檔案/g, (m, n) => `Copied part ${n}. Paste it into its own file`],
   [/已複製第 (\d+) 段/g, (m, n) => `Copied part ${n}`],
   [/複製第 (\d+) 段/g, (m, n) => `Copy part ${n}`],

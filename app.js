@@ -1436,11 +1436,11 @@ function vSettings() {
         <p class="hint">${CLIENT() ? '可以改名、調整順序、增減。設為「已交付」的階段代表已經收到完稿，不會再跳交稿提醒。' : '可以改名、調整順序、增減。「公開分組」決定這個階段在公開排單上歸類為準備中、製作中或已交付；設為「已交付」的階段不會再跳死線提醒。'}</p>
         ${set.stages.map((s, i) => `<div class="row" style="flex-wrap:nowrap">
           <span class="sub" style="width:22px">${i + 1}</span>
-          <input type="text" value="${esc(s.name)}" data-chg="stageName" data-id="${s.id}" aria-label="階段名稱">
+          <div class="stnm"><input type="text" value="${esc(s.name)}" data-chg="stageName" data-id="${s.id}" aria-label="階段名稱">${used(s.id) ? `<span class="stcnt">案件數量：${used(s.id)}</span>` : ''}</div>
           <select data-chg="stageGroup" data-id="${s.id}" aria-label="${esc(s.name)} 的公開分組" style="width:120px"><option value="prep"${s.group === 'prep' ? ' selected' : ''}>準備中</option><option value="work"${s.group === 'work' ? ' selected' : ''}>製作中</option><option value="done"${s.group === 'done' ? ' selected' : ''}>已交付</option></select>
           <button class="btn sm" data-act="moveStage" data-id="${s.id}" data-v="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移">↑</button>
           <button class="btn sm" data-act="moveStage" data-id="${s.id}" data-v="1" ${i === set.stages.length - 1 ? 'disabled' : ''} aria-label="下移">↓</button>
-          <button class="btn sm ghost danger" style="min-width:84px" data-act="delStage" data-id="${s.id}" ${set.stages.length <= 1 ? 'disabled' : ''}>刪除${used(s.id) ? `（${used(s.id)}）` : ''}</button></div>`).join('')}
+          <button class="btn sm ghost danger" style="min-width:56px" data-act="delStage" data-id="${s.id}" ${set.stages.length <= 1 ? 'disabled' : ''}>刪除</button></div>`).join('')}
       </section>
 
       ${CLIENT() ? '' : `<section class="panel col">
@@ -3504,6 +3504,46 @@ async function impApply(st) {
     onSubmit: () => { go('#/overview'); }
   });
 }
+// 刪除還有委託的階段：每筆各別選要移到哪個階段，也可以勾選後一次移到同一個階段
+function formDelStage(s) {
+  const st = S.db.settings.stages, i = st.indexOf(s), others = st.filter((x) => x.id !== s.id);
+  const def = (st[i - 1] || st[i + 1]).id;
+  const cs = S.db.commissions.filter((c) => c.stageId === s.id)
+    .sort((a, b) => String(a.deadline || '9999').localeCompare(String(b.deadline || '9999')));
+  const chips = (name, on) => `<div class="dschips" role="radiogroup">${others.map((x) => `<button type="button" class="pill${x.id === on ? ' on' : ''}" data-ds="${name}" data-v="${x.id}" role="radio" aria-checked="${x.id === on}">${esc(x.name)}</button>`).join('')}</div>`;
+  openModal(`<h2>刪除階段「${esc(s.name)}」</h2>
+    <p class="sub" style="line-height:1.7;margin:8px 0 0">這個階段還有 ${cs.length} 筆委託，可以全選後一次移到同一個階段，也可以替每一筆各別點選。</p>
+    <form class="col mt" style="gap:0">
+      <div class="dsall"><div class="row" style="gap:12px"><label class="chk"><input type="checkbox" data-dsall checked> 全選</label><span class="sub" data-dsn></span></div>${chips('__all', '')}</div>
+      ${cs.map((c) => { const cl = client(c.clientId); return `<div class="dsrow">
+        <label class="chk dswho"><input type="checkbox" name="c" value="${c.id}" checked><b>${esc(cl ? nickOf(cl) : '')}</b><span class="sub">${esc(c.title || c.type || '（未命名）')}${c.deadline ? `　·　死線 ${md(c.deadline)}` : ''}</span></label>
+        ${chips(c.id, def)}</div>`; }).join('')}
+      <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">移好並刪除「${esc(s.name)}」</button></div>
+    </form>`, {
+    onOpen: (root) => {
+      const boxes = () => [...root.querySelectorAll('[name=c]')], all = root.querySelector('[data-dsall]');
+      const setOn = (name, v) => root.querySelectorAll(`[data-ds="${name}"]`).forEach((b) => { const on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+      const cnt = () => { const n = boxes().filter((b) => b.checked).length; all.checked = n === boxes().length; all.indeterminate = n > 0 && n < boxes().length; root.querySelector('[data-dsn]').textContent = tr(n ? `已勾選 ${n} 筆，點下方階段就把勾選的全部移過去：` : '先勾選要一起移的委託'); };
+      all.addEventListener('change', () => { boxes().forEach((b) => { b.checked = all.checked; }); cnt(); });
+      boxes().forEach((b) => b.addEventListener('change', cnt)); cnt();
+      root.querySelectorAll('[data-ds]').forEach((b) => b.addEventListener('click', () => {
+        const name = b.dataset.ds, v = b.dataset.v;
+        if (name !== '__all') { setOn(name, v); setOn('__all', ''); return; }
+        const picked = boxes().filter((x) => x.checked);
+        if (!picked.length) { toast('請先勾選要移的委託'); return; }
+        picked.forEach((x) => setOn(x.value, v)); setOn('__all', v);
+      }));
+    },
+    onSubmit: async (_fd, f) => {
+      const pick = {};
+      f.querySelectorAll('[data-ds].on').forEach((b) => { if (b.dataset.ds !== '__all') pick[b.dataset.ds] = b.dataset.v; });
+      for (const c of S.db.commissions) if (c.stageId === s.id) { c.stageId = pick[c.id] || def; touch(c); }
+      S.db.settings.stages = S.db.settings.stages.filter((x) => x.id !== s.id);
+      S.modal = null;
+      await commit(`已刪除階段「${s.name}」，${cs.length} 筆委託已移好`);
+    }
+  });
+}
 // 名冊：勾選幾筆委託，一次改到別的委託人底下（例：整理「未填委託人」）
 function formMoveComms(id) {
   const from = client(id); if (!from) return;
@@ -4383,12 +4423,7 @@ const A = {
   },
   delStage: async (el) => {
     const st = S.db.settings.stages; const s = st.find((x) => x.id === el.dataset.id);
-    const n = S.db.commissions.filter((c) => c.stageId === s.id).length;
-    if (n) {
-      const i = st.indexOf(s); const to = st[i - 1] || st[i + 1];
-      if (!(await confirmBox(`刪除階段「${s.name}」？`, `有 ${n} 筆委託在這個階段，會移到「${to.name}」。`, '刪除'))) return;
-      S.db.commissions.forEach((c) => { if (c.stageId === s.id) c.stageId = to.id; });
-    }
+    if (S.db.commissions.some((c) => c.stageId === s.id)) { formDelStage(s); return; }
     S.db.settings.stages = st.filter((x) => x.id !== s.id);
     await commit('已刪除階段');
   },
