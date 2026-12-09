@@ -1,27 +1,27 @@
 {
-  "version": "1.8.1",
-  "date": "2026-12-08",
+  "version": "1.8.2",
+  "date": "2026-12-09",
   "page": "https://github.com/LeihuTW/artist_ledger",
   "notes": [
-    "設定的「進度階段」：每個階段停了幾筆委託，改在階段名稱框右邊用淡色字顯示「案件數量：N」，刪除鈕只寫「刪除」",
-    "刪除還有委託的階段時，會跳出視窗讓你決定每筆委託要移到哪個階段：可以全選（或勾幾筆）一次移到同一個階段，也可以每筆各別點選"
+    "修正「抓臺銀匯率」常常顯示「臺灣銀行匯率暫時抓不到」：臺灣銀行連不上時，會改用國際參考匯率（中間價）自動填入，畫面和紀錄上會註明「國際參考」，不會當成臺銀牌告；數字一樣可以自己改",
+    "手機版沒有設定同步也能抓到參考匯率；同步腳本不用更新"
   ],
   "files": [
     {
-      "name": "繪師委託帳本-安裝檔-1.8.1.exe",
-      "sha256": "4cff2114227451e982365e00931aeb5e50e9c2584d9b7cbfa866d1e5856d1574",
-      "size": 103972274
+      "name": "繪師委託帳本-安裝檔-1.8.2.exe",
+      "sha256": "d0cf56af3ab491e7dd290bca5a5adba4fd81150f579a8f55e07856bc496e941c",
+      "size": 103945145
     },
     {
-      "name": "繪師委託帳本-免安裝版-1.8.1.exe",
-      "sha256": "f8b26b9047a16f17addc76c9a53b58a69e8ee1f021227a22f2e8e1df9b12de84",
-      "size": 103904248
+      "name": "繪師委託帳本-免安裝版-1.8.2.exe",
+      "sha256": "a4895616477c9103130c6b22349b6254f6e44429b7a9fa5980f64cdc0519d54b",
+      "size": 103921044
     }
   ],
   "asar": {
-    "url": "https://github.com/LeihuTW/artist_ledger/raw/main/downloads/app-1.8.1.asar",
-    "sha256": "f0aee9b2d98b0ed1e9156372db3fda248016badeb3899f392ba61eeb085a99bf",
-    "size": 19177278,
+    "url": "https://github.com/LeihuTW/artist_ledger/raw/main/downloads/app-1.8.2.asar",
+    "sha256": "1dff21bbc65a44a3542198b0e8071043cbc47f9ffb00b8b2181ea20c24d941e3",
+    "size": 19180387,
     "electron": "45.5.0"
   }
 }
