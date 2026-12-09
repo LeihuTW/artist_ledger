@@ -512,16 +512,26 @@ window.api = {
       return j && j.short ? { ok: true, short: j.short } : { ok: false, error: (j && j.error) || '縮網址失敗' };
     } catch (e) { return { ok: false, error: e.message }; }
   },
-  // 臺灣銀行匯率：瀏覽器不能直接抓，請自己的同步腳本代抓（第 13 版起）
+  // 臺灣銀行匯率：瀏覽器不能直接抓，請自己的同步腳本代抓（第 13 版起）；
+  // 腳本也抓不到（臺銀常擋 Google 主機）或沒設定同步時，改用國際參考匯率（中間價），畫面上會註明
   fxRates: async (force) => {
     if (!force && fxCache && Date.now() - fxCache.ts < 600000) return fxCache.r;
     const conf = cloudConf(), u = conf.url || ((cur().settings || {}).sync || {}).url;
-    if (!u) return { ok: false, error: '手機版要先設定同步，才能抓臺灣銀行匯率；也可以自己填匯率' };
-    try {
-      const j = await postScript(u, { token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'rates' });
-      if (j && j.rates && j.rates.USD) { fxCache = { ts: Date.now(), r: { ok: true, rates: j.rates, at: j.at || '' } }; return fxCache.r; }
-      return { ok: false, error: (j && j.error) || '同步腳本是舊版，抓不到匯率。請更新同步腳本，或自己填匯率' };
-    } catch (e) { return { ok: false, error: e.message }; }
+    let err = '';
+    if (u) {
+      try {
+        const j = await postScript(u, { token: conf.token || ((cur().settings || {}).sync || {}).token, action: 'rates' });
+        if (j && j.rates && j.rates.USD) { fxCache = { ts: Date.now(), r: { ok: true, rates: j.rates, at: j.at || '' } }; return fxCache.r; }
+        err = (j && j.error) || '同步腳本是舊版，抓不到匯率。請更新同步腳本，或自己填匯率';
+      } catch (e) { err = e.message; }
+    }
+    for (const url of M.FX_INTL_URLS) {
+      try {
+        const res = await fetch(url, { cache: 'no-store' }); const x = res.ok ? M.parseIntlRates(await res.json()) : null;
+        if (x) { fxCache = { ts: Date.now(), r: { ok: true, rates: x.rates, at: x.at, source: 'intl' } }; return fxCache.r; }
+      } catch (e) { /* 換下一個 */ }
+    }
+    return { ok: false, error: err || '臺灣銀行匯率暫時抓不到，可以自己填匯率' };
   },
   ocFetchImage: async (url, name) => {
     if (!/^https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]+(=[a-z0-9-]+)?$/.test(String(url || ''))) return null;

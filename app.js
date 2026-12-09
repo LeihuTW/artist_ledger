@@ -1934,10 +1934,14 @@ function collabPanel(c, price) {
 const FX_SYM = { TWD: 'NT$', USD: 'US$', JPY: '¥', CNY: 'CN¥', EUR: '€', GBP: '£', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$', KRW: '₩', THB: '฿', MYR: 'RM', NZD: 'NZ$', CHF: 'CHF', SEK: 'kr', PHP: '₱', IDR: 'Rp', VND: '₫', ZAR: 'R' };
 const fxNum = (n, cur) => (['JPY', 'KRW', 'IDR', 'VND'].includes(cur) ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fxMoney = (n, cur) => `${FX_SYM[cur] || cur} ${fxNum(n, cur)}`;
+// 匯率來源：臺銀牌告，或臺銀抓不到時用的國際參考匯率（fxAt 以「國際參考 」開頭）
+const fxIntl = (at) => /^國際參考\s*/.test(String(at || ''));
+const fxAtDate = (at) => String(at || '').replace(/^國際參考\s*/, '');
+const fxSrc = (at, short) => fxIntl(at) ? `${I18N.L(short ? '國際參考' : '國際參考匯率（中間價，不是臺銀牌告）')} ${fxAtDate(at)}` : `${I18N.L(short ? '臺銀' : '臺灣銀行牌告')} ${at || ''}`;
 // 收付款清單上的小字：外幣原額、匯率、手續費
 function fxLine(p) {
   const bits = [];
-  if (p.currency && p.currency !== 'TWD' && p.fxAmount) bits.push(`${fxMoney(p.fxAmount, p.currency)} × ${p.fxRate}${p.fxAt ? `（臺銀 ${esc(p.fxAt)}）` : ''}`);
+  if (p.currency && p.currency !== 'TWD' && p.fxAmount) bits.push(`${fxMoney(p.fxAmount, p.currency)} × ${p.fxRate}${p.fxAt ? `（${esc(fxSrc(p.fxAt, true))}）` : ''}`);
   if (p.fee) bits.push(`${I18N.L('PayPal 手續費')} ${p.feeFx && p.currency !== 'TWD' ? fxMoney(p.feeFx, p.currency) + ' ≈ ' : ''}${money(p.fee)}${p.net ? `｜${I18N.L('實收約')} ${money(p.net)}` : ''}`);
   return bits.length ? `<div class="sub" style="font-size:12px">${bits.join('｜')}</div>` : '';
 }
@@ -1952,7 +1956,7 @@ function fxBox(p) {
       <label class="f">外幣金額<input type="number" min="0" step="any" name="fxAmount" value="${esc(p.fxAmount || '')}" placeholder="例：100"></label>
       <label class="f">匯率（1 外幣＝幾元台幣）<span class="row" style="flex-wrap:nowrap;gap:6px"><select name="fxKind" aria-label="匯率種類">${M.FX_KINDS.map(([k, n]) => `<option value="${k}"${k === kind ? ' selected' : ''}>${escT(n)}</option>`).join('')}</select><input type="number" min="0" step="any" name="fxRate" value="${esc(p.fxRate || '')}" aria-label="匯率" style="min-width:90px"><button type="button" class="btn sm" data-fxget>${escT('抓臺銀匯率')}</button></span></label>
       <input type="hidden" name="fxAt" value="${esc(p.fxAt || '')}">
-      <span class="hint" data-fxinfo>${p.fxAt ? `${escT('臺灣銀行牌告')} ${esc(p.fxAt)}` : escT('會自動抓臺灣銀行今天的牌告匯率，也可以自己改。收外幣用「即期買入」，付外幣用「即期賣出」。')}</span>
+      <span class="hint" data-fxinfo>${p.fxAt ? esc(fxSrc(p.fxAt)) : escT('會自動抓臺灣銀行今天的牌告匯率，也可以自己改。收外幣用「即期買入」，付外幣用「即期賣出」。')}</span>
     </div>
     ${CLIENT() ? '' : `<div class="fxpp" data-ppbox hidden>
       <label class="chk"><input type="checkbox" name="ppFee" ${p.fee || p.fee == null ? 'checked' : ''}> ${escT('計算 PayPal 手續費')}（${cfg.pct}% ＋ ${escT('固定費')}）</label>
@@ -1969,7 +1973,7 @@ function fxBind(root, f) {
     const cur = curEl.value, k = q('fxKind').value;
     if (cur === 'TWD' || !rates || !rates.rates[cur]) return;
     const v = rates.rates[cur][k] || rates.rates[cur][k.startsWith('cash') ? k.replace('cash', 'spot') : k.replace('spot', 'cash')] || 0;
-    if (v) { q('fxRate').value = v; q('fxAt').value = rates.at || M.today(); info.textContent = `${I18N.L('臺灣銀行牌告')} ${rates.at || ''}｜${I18N.L(M.FX_KINDS.find((x) => x[0] === k)[1])}`; }
+    if (v) { q('fxRate').value = v; q('fxAt').value = rates.at || M.today(); info.textContent = fxIntl(rates.at) ? `${I18N.L('臺灣銀行暫時抓不到，先用國際參考匯率（中間價，沒有分買入賣出）')} ${fxAtDate(rates.at)}｜${I18N.L('可以自己改')}` : `${fxSrc(rates.at)}｜${I18N.L(M.FX_KINDS.find((x) => x[0] === k)[1])}`; }
   };
   const get = async (force) => {
     const b = root.querySelector('[data-fxget]'); if (!api.fxRates) { info.textContent = I18N.L('這個版本不能抓匯率，請自己填'); return; }

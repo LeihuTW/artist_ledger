@@ -535,6 +535,28 @@ function parseBotRates(text) {
   }
   return out;
 }
+// 臺灣銀行抓不到時的備用：國際參考匯率（中間價，沒有買入賣出之分）。四種都填同一個數字
+// 來源一 https://open.er-api.com/v6/latest/TWD（{ base_code:'TWD', rates:{ USD:0.0303… } }，每 1 元台幣換幾外幣）
+// 來源二 https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/twd.min.json（{ date, twd:{ usd:0.0303… } }）
+const FX_INTL_URLS = ['https://open.er-api.com/v6/latest/TWD', 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/twd.min.json'];
+function parseIntlRates(j) {
+  if (!j || typeof j !== 'object') return null;
+  let per = null, at = '';
+  if (j.rates && String(j.base_code || '').toUpperCase() === 'TWD') {
+    per = j.rates;
+    const d = j.time_last_update_unix ? new Date(j.time_last_update_unix * 1000) : null;
+    if (d && !isNaN(d)) at = new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+  } else if (j.twd && typeof j.twd === 'object') { per = j.twd; at = String(j.date || '').slice(0, 10); }
+  if (!per) return null;
+  const out = {};
+  for (const c of [...FX_CURS, ...FX_EXTRA]) {
+    const x = Number(per[c] != null ? per[c] : per[c.toLowerCase()]);
+    if (!(x > 0)) continue;
+    const v = 1 / x, r = Number(v.toPrecision(6));
+    out[c] = { cashBuy: r, spotBuy: r, cashSell: r, spotSell: r };
+  }
+  return out.USD ? { rates: out, at: '國際參考 ' + (at || today()) } : null;
+}
 // PayPal 商家收款（跨境）：4.4% ＋ 固定費（依幣別）；收到後換成台幣再加 4% 匯差。數字取自 PayPal 台灣商家費用頁（2026-05-28 更新），設定裡可以改
 const PAYPAL_DEFAULT = { pct: 4.4, conv: 4, fixed: { USD: 0.3, JPY: 40, CNY: 0, EUR: 0.35, GBP: 0.2, HKD: 2.35, AUD: 0.3, CAD: 0.3, SGD: 0.5, NZD: 0.45, CHF: 0.55, SEK: 3.25, THB: 11, MYR: 2, PHP: 15, TWD: 10 } };
 function paypalCfg(s) {
@@ -556,7 +578,7 @@ const API = {
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
   stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
   clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs,
-  FX_CURS, FX_EXTRA, fxCurs, FX_NAMES, FX_KINDS, parseBotRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut
+  FX_CURS, FX_EXTRA, fxCurs, FX_NAMES, FX_KINDS, parseBotRates, FX_INTL_URLS, parseIntlRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Model = API;
 })();
