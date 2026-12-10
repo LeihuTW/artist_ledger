@@ -11,11 +11,11 @@
 
 | 版本 | 下載 | 說明 |
 |---|---|---|
-| Windows 安裝版 | [ArtistLedger-Setup-1.8.3.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.8.3.exe) | 一般使用者選這個 |
-| Windows 免安裝版 | [ArtistLedger-Portable-1.8.3.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.8.3.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
+| Windows 安裝版 | [ArtistLedger-Setup-1.8.3.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.3/ArtistLedger-Setup-1.8.3.exe) | 一般使用者選這個 |
+| Windows 免安裝版 | [ArtistLedger-Portable-1.8.3.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.3/ArtistLedger-Portable-1.8.3.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
 | 網頁版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手機瀏覽器打開，加到主畫面 |
 
-檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。
+檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。舊版本可在 [Releases](https://github.com/LeihuTW/artist_ledger/releases) 找到。
 
 ## 主要功能
 - 委託總覽看板：依進度階段排列，一眼看出進行中、即將到期、待收／待付款。
