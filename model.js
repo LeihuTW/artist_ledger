@@ -131,6 +131,7 @@ function normalizeDb(db, bookHint) {
   if (!['quick', 'full'].includes(s.entryMode)) s.entryMode = 'quick';
   if (!Array.isArray(s.payAccounts)) s.payAccounts = [];
   if (!Array.isArray(s.priceTemplates)) s.priceTemplates = [];
+  s.myChars = normChars(s.myChars); // 委託者帳：我自己的角色設定
   // 舊版已經有資料的人，不再跳首次設定精靈
   if (!db.settings || db.settings.setupDone === undefined) {
     s.setupDone = ((db.clients || []).length + (db.commissions || []).length) > 0;
@@ -176,8 +177,33 @@ function normClient(c) {
     // 繪師的作品集（名片代碼匯入或自己收藏）：works 圖檔、workSets 分類與說明
     works: arr(c.works), workSets: arr(c.workSets),
     // 委託記錄（委託者帳）：自己記的委託時間、項目、費用、圖面（原檔保存）
-    records: arr(c.records).filter((r) => r && typeof r === 'object').map((r) => Object.assign({ id: '', date: '', title: '', fee: 0, note: '', files: [] }, r, { files: arr(r && r.files) }))
+    records: arr(c.records).filter((r) => r && typeof r === 'object').map((r) => Object.assign({ id: '', date: '', title: '', fee: 0, note: '', files: [] }, r, { files: arr(r && r.files) })),
+    // 角色設定（繪師帳）：委託人的角色，每個有名稱、參考圖、備註；委託時選這次畫哪個
+    chars: normChars(c.chars)
   });
+}
+// 角色設定清單：[{ id, name, image: { file, name } | null, notes }]
+function normChars(list) {
+  return arr(list).filter((x) => x && typeof x === 'object' && x.id).map((x) => ({
+    id: String(x.id), name: String(x.name || '').trim(), notes: String(x.notes || ''),
+    image: x.image && x.image.file ? Object.assign({ file: String(x.image.file), name: String(x.image.name || '') }, x.image.nsfw ? { nsfw: true } : {}) : null
+  }));
+}
+// 委託選的角色設定：[{ o: 委託人 id（委託者帳自己的設定是 'me'）, id: 設定 id, name: 選的時候的名稱（設定被刪掉時還能顯示） }]
+function normCharRefs(list) {
+  const seen = new Set();
+  return arr(list).filter((x) => x && x.id && x.o).map((x) => ({ o: String(x.o), id: String(x.id), name: String(x.name || '').trim() }))
+    .filter((x) => { const k = x.o + '/' + x.id; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// 找角色設定本體：o＝'me' 時在設定的 myChars（委託者帳自己的角色），否則在那位委託人的 chars
+function charOf(db, ref) {
+  if (!ref) return null;
+  const list = ref.o === 'me' ? (db.settings.myChars || []) : ((db.clients.find((x) => x.id === ref.o) || {}).chars || []);
+  return list.find((x) => x.id === ref.id) || null;
+}
+// 這筆委託的角色設定 TAG 名稱（用設定現在的名稱；設定刪掉了用當時記下的名稱）
+function charTags(db, c) {
+  return [...new Set(arr(c && c.chars).map((r) => { const ch = charOf(db, r); return ((ch && ch.name) || r.name || '').trim(); }).filter(Boolean))];
 }
 
 // 排程記事：kind 'note' 單純記事／'event' 場次活動（同人展、市集、聯展、投稿…）
@@ -215,7 +241,8 @@ function normCommission(c, s) {
     payments: arr(c.payments).map((p) => Object.assign({ source: '', account: '', payer: '', note: '', extra: false }, p)),
     revisions: arr(c.revisions),
     refs: arr(c.refs), refItems: arr(c.refItems), finals: arr(c.finals), sourceFiles: arr(c.sourceFiles), thread: arr(c.thread),
-    collab: arr(c.collab)
+    collab: arr(c.collab),
+    chars: normCharRefs(c.chars)
   });
 }
 
@@ -428,12 +455,14 @@ function nextCode(db, now) {
 function allFileRefs(db) {
   const set = new Set();
   const add = (f) => { if (f && f.file) set.add(f.file); };
-  for (const cl of db.clients) { if (cl.avatar) add(cl.avatar); cl.refs.forEach(add); (cl.works || []).forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); }
+  for (const cl of db.clients) { if (cl.avatar) add(cl.avatar); cl.refs.forEach(add); (cl.works || []).forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); (cl.chars || []).forEach((x) => add(x && x.image)); }
   for (const c of db.commissions) {
     c.refs.forEach(add); c.finals.forEach(add); c.sourceFiles.forEach(add);
     c.revisions.forEach((r) => add(r.image));
     c.payments.forEach((p) => add(p.proof));
   }
+  // 委託者帳自己的角色設定圖
+  for (const x of (db.settings && Array.isArray(db.settings.myChars) ? db.settings.myChars : [])) add(x && x.image);
   // 我的資料卡裡的設定圖
   const prof = db.settings && db.settings.profile;
   if (prof && prof.avatar) add(prof.avatar);
@@ -578,7 +607,8 @@ const API = {
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
   stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
   clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs,
-  FX_CURS, FX_EXTRA, fxCurs, FX_NAMES, FX_KINDS, parseBotRates, FX_INTL_URLS, parseIntlRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut
+  FX_CURS, FX_EXTRA, fxCurs, FX_NAMES, FX_KINDS, parseBotRates, FX_INTL_URLS, parseIntlRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut,
+  normChars, normCharRefs, charOf, charTags
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Model = API;
 })();

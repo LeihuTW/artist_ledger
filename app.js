@@ -60,7 +60,7 @@ window.addEventListener('resize', () => { if (zoomPref() !== 'auto') return; cle
 
 const S = {
   db: null, info: null, pendingDb: null, modal: null, syncRunning: false, backupRunning: false,
-  view: { mode: 'board', q: '', type: '', showClosed: false, sort: 'deadline', calMonth: null, payMonth: '', payStatus: '', payAccount: '', paySource: '', galleryRev: false, gq: '', gFrom: '', gTo: '', cmp: [], ctag: '' }
+  view: { mode: 'board', q: '', type: '', showClosed: false, sort: 'deadline', calMonth: null, payMonth: '', payStatus: '', payAccount: '', paySource: '', galleryRev: false, gq: '', gFrom: '', gTo: '', gtag: '', cmp: [], ctag: '' }
 };
 
 // ───────── 小工具 ─────────
@@ -547,6 +547,7 @@ function vCommission(id) {
         ${c.closed ? '<span class="tag">已結案</span>' : ''}</h1>
       <div class="sub" style="margin-top:6px">委託人：${cl ? `<a href="#/client/${cl.id}">${esc(nickOf(cl))}${cl.name && cl.nickname ? `（${esc(pv(cl.name))}）` : ''}</a>` : '未指定'}
         ｜類型：${esc(c.type || '—')}｜接單日 ${esc(c.startDate || '—')}${CLIENT() && cl && cl.queueUrl ? `｜<a href="#" data-act="ext" data-url="${esc(cl.queueUrl)}">繪師排單頁 ↗</a>` : ''}</div>
+      ${(() => { const tg = charTagsOf(c); return `<div class="row chartags" style="margin-top:6px;gap:6px"><span class="sub">角色設定：</span>${tg.length ? tg.map((t) => charChip(t)).join('') : '<span class="sub">未選</span>'}<button type="button" class="btn sm ghost" data-act="editC" data-id="${c.id}">${tg.length ? '更改' : '選擇'}</button></div>`; })()}
     </div>
     <div class="row">
       <button class="btn" data-act="editC" data-id="${c.id}">編輯</button>
@@ -680,7 +681,7 @@ function allTags(fr) {
 // 名冊搜尋：名字、暱稱、標籤、社群、聯繫方式、備註、委託項目
 function clientText(cl) {
   const cs = S.db.commissions.filter((c) => c.clientId === cl.id);
-  return [cl.name, cl.nickname, cl.tags.join(' '), cl.socials.map((x) => x.platform + ' ' + x.url).join(' '), cl.contacts.map((x) => x.type + ' ' + x.value).join(' '),
+  return [cl.name, cl.nickname, cl.tags.join(' '), (cl.chars || []).map((x) => x.name).join(' '), cl.socials.map((x) => x.platform + ' ' + x.url).join(' '), cl.contacts.map((x) => x.type + ' ' + x.value).join(' '),
     cl.notes, cl.terms, (cl.payMethods || []).map((x) => x.label || '').join(' '), cs.map((c) => c.code + ' ' + c.title + ' ' + c.type).join(' ')].join(' ').toLowerCase();
 }
 function vClients(fr) {
@@ -762,13 +763,14 @@ function vClient(id) {
     </div>
     <div class="main" style="padding-top:26px">
       ${worksPanel(cl)}
+      ${CLIENT() || fr ? '' : charPanel(cl)}
       <section class="panel"><h2>設定圖／參考資料</h2>
         <div class="mt">${thumbs(cl.refs, 'clientRefs', cl.id)}</div>
         ${dropZone('clientRefs', cl.id, '＋ 拖曳角色設定圖、配色表、參考姿勢到這裡')}
         ${refItemsBlock('client', cl.id, cl.refItems)}</section>
       ${fr && !finals.length ? '' : `<section class="panel"><div class="between"><h2 style="margin:0">完成作品</h2><button class="btn sm pri" data-act="quickFinal" data-id="${cl.id}" title="快速記錄一筆已結帳、已拿到圖的委託">＋ 匯入圖片</button></div>
         <div class="thumbs fit mt">${finals.map(({ f, c }) => `<figure class="thumb"><button class="img" data-act="view" data-slot="finals" data-owner="${c.id}" data-fid="${f.id}" aria-label="檢視">${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
-          <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>`}
+          <figcaption>${esc(c.title)}（${esc((c.closedAt || c.startDate || '').slice(0, 7))}）${charTagsOf(c).length ? `<div class="chartags">${charTagsOf(c).map((t) => charChip(t)).join('')}</div>` : ''}</figcaption></figure>`).join('') || '<div class="sub">委託完成後，在單筆委託裡加入完稿圖就會出現在這裡。</div>'}</div></section>`}
       ${CLIENT() || fr ? '' : `<section class="panel"><h2>委託歷史</h2>
         <div class="scroll-x mt"><table class="t" style="min-width:560px"><thead><tr><th>編號</th><th>項目</th><th>金額</th><th>狀態</th><th>死線／交付</th></tr></thead><tbody>
         ${cs.map((c) => `<tr class="click" data-act="openC" data-id="${c.id}"><td>${esc(c.code)}</td><td>${esc(c.title)}</td><td>${money(M.totalDue(c))}</td>
@@ -985,6 +987,112 @@ function vCalendar() {
     ${eventList()}`;
 }
 
+// ───────── 角色設定（委託畫的是哪個角色；完稿自動帶 TAG）─────────
+// 繪師帳：每位委託人有自己的角色設定（cl.chars）；委託者帳：我自己的角色設定（settings.myChars，o＝'me'）
+const charHome = (o) => (o === 'me' ? S.db.settings.myChars : (client(o) || {}).chars) || [];
+const charTagsOf = (c) => M.charTags(S.db, c);
+// 新增委託時可以選的設定：繪師帳＝主要委託人＋名冊裡的合委對象；委託者帳＝我的角色設定
+function charSources(clientId, collabIds) {
+  if (CLIENT()) return [{ o: 'me', label: '我的角色設定', chars: S.db.settings.myChars }];
+  return [...new Set([clientId, ...(collabIds || [])].filter(Boolean))].map(client).filter(Boolean)
+    .map((cl) => ({ o: cl.id, label: nickOf(cl), chars: cl.chars || [] }));
+}
+// 角色設定 TAG 小標籤：點了到作品圖庫看同一個設定的所有作品
+const charChip = (name, on) => `<button type="button" class="tag pri charchip${on ? ' hit' : ''}" data-act="charGo" data-tag="${esc(name)}" title="看這個角色設定的所有作品">#${esc(name)}</button>`;
+function charPickHtml(sources, picked, showNew) {
+  const any = sources.some((s) => s.chars.length);
+  return `${sources.map((s) => s.chars.length ? `<div class="charpick">${sources.length > 1 ? `<span class="sub">${esc(s.label)}</span>` : ''}${s.chars.map((ch) => {
+    const k = `${s.o}/${ch.id}`;
+    return `<label class="tchip charopt${picked.has(k) ? ' on' : ''}">${ch.image && isImg(ch.image) ? `<img src="${esc(imgUrl(ch.image.file))}" alt="">` : ''}<input type="checkbox" name="charSel" value="${esc(k)}"${picked.has(k) ? ' checked' : ''}> ${esc(ch.name || '（未命名）')}</label>`;
+  }).join('')}</div>` : '').join('')}
+  ${!any ? `<span class="hint" style="margin:0">${CLIENT() ? '還沒有角色設定。在下面輸入名字就會建立，之後到「收稿圖庫 › 我的角色設定」補設定圖和備註。' : '這位委託人還沒有角色設定。在下面輸入名字就會建立，之後到委託人資料補參考圖和備註。'}</span>` : ''}
+  ${showNew ? `<input type="text" name="charNew" maxlength="80" placeholder="${any ? '新的設定（選填，多個用逗號分隔）' : '例：米可、米可（冬裝）'}" aria-label="新增角色設定">` : ''}`;
+}
+// 送出表單時：勾選的設定＋新輸入的設定名稱 → 委託的 chars
+function charRefsFrom(fd, homeO) {
+  const out = [];
+  for (const k of fd.getAll('charSel')) {
+    const [o, id] = String(k).split('/'); const ch = charHome(o).find((x) => x.id === id);
+    if (ch) out.push({ o, id, name: ch.name });
+  }
+  const names = String(fd.get('charNew') || '').split(/[,，、]/).map((x) => x.trim().replace(/^#+/, '').trim()).filter(Boolean);
+  if (names.length && homeO) {
+    const home = homeO === 'me' ? S.db.settings.myChars : (client(homeO) || {}).chars;
+    if (home) for (const n of names) {
+      let ch = home.find((x) => x.name === n);
+      if (!ch) { ch = { id: 'ch' + uid().slice(0, 10), name: n, image: null, notes: '' }; home.push(ch); }
+      out.push({ o: homeO, id: ch.id, name: ch.name });
+    }
+  }
+  return M.normCharRefs(out);
+}
+// 角色設定卡片清單（委託人資料、我的角色設定共用）
+function charCountMap() {
+  const m = new Map();
+  for (const c of S.db.commissions) for (const t of charTagsOf(c)) m.set(t, (m.get(t) || 0) + c.finals.length);
+  return m;
+}
+function charCards(o, list) {
+  const cnt = charCountMap();
+  return `<div class="charcards">${list.map((ch) => `<div class="charcard">
+    ${ch.image && isImg(ch.image) ? `<button class="img" data-act="charView" data-o="${esc(o)}" data-id="${esc(ch.id)}" aria-label="看設定圖">${timg(ch.image)}</button>` : '<div class="img noimg" aria-hidden="true">🎭</div>'}
+    <div class="charbody"><b>${esc(ch.name || '（未命名）')}</b>
+      ${ch.notes ? `<div class="sub" style="white-space:pre-wrap;font-size:12.5px">${PV() ? '（隱私模式中不顯示）' : esc(ch.notes)}</div>` : ''}
+      <div class="row" style="gap:6px;margin-top:6px">${ch.name ? `<button type="button" class="btn sm" data-act="charGo" data-tag="${esc(ch.name)}">作品 ${cnt.get(ch.name) || 0} 張</button>` : ''}
+        <button type="button" class="btn sm ghost" data-act="charEdit" data-o="${esc(o)}" data-id="${esc(ch.id)}">編輯</button>
+        <button type="button" class="btn sm ghost danger" data-act="charDel" data-o="${esc(o)}" data-id="${esc(ch.id)}">刪除</button></div></div>
+  </div>`).join('')}</div>`;
+}
+function charPanel(cl) {
+  const list = cl.chars || [];
+  return `<section class="panel"><div class="between"><h2 style="margin:0">角色設定</h2><button class="btn sm pri" data-act="charEdit" data-o="${cl.id}" data-id="">＋ 新增角色設定</button></div>
+    <p class="hint">委託人有好幾個角色時，在這裡各建一個設定（名稱、參考圖、備註）。新增委託時選這次畫哪一個，完稿就會自動帶上設定名稱的 TAG。</p>
+    ${list.length ? charCards(cl.id, list) : ''}</section>`;
+}
+// 委託者帳：我的角色設定（從收稿圖庫打開）
+function myCharsModal() {
+  const list = S.db.settings.myChars, oc = ((S.db.settings.profile || {}).oc || []).filter((s) => s.name && !list.some((x) => x.name === s.name));
+  openModal(`<h2>我的角色設定</h2><p class="hint">記錄委託時選這次畫的是哪個角色，收到的完稿會自動帶上設定名稱的 TAG，在收稿圖庫點 TAG 就能找到同一個角色的所有完稿。</p>
+    ${list.length ? charCards('me', list) : '<div class="sub mt">還沒有角色設定。</div>'}
+    <div class="foot">${oc.length ? `<button type="button" class="btn" data-act="charFromCard" title="把「我的資料卡」裡的設定名稱和設定圖帶進來">從資料卡帶入 ${oc.length} 個</button>` : ''}<span class="grow"></span><button type="button" class="btn" data-act="close">關閉</button><button type="button" class="btn pri" data-act="charEdit" data-o="me" data-id="">＋ 新增角色設定</button></div>`, { wide: true });
+}
+function formChar(o, ch) {
+  const home = charHome(o), isNew = !ch, back = o === 'me' && S.modal && !S.modal.hasForm;
+  const draft = { image: ch && ch.image ? Object.assign({}, ch.image) : null };
+  const imgBox = () => draft.image ? `<div class="ocimg"><img src="${esc(imgUrl(draft.image.file))}" alt=""><div class="row"><button type="button" class="btn sm" data-chimg>更換</button><button type="button" class="btn sm ghost danger" data-chimgrm>移除</button></div></div>` : '<button type="button" class="btn sm" data-chimg style="width:max-content">選擇參考圖</button>';
+  openModal(`<h2>${isNew ? '新增角色設定' : '編輯角色設定'}</h2><form class="fgrid mt">
+    <label class="f full">設定名稱<input type="text" name="name" value="${esc(ch ? ch.name : '')}" maxlength="40" placeholder="例：米可、米可（冬裝）" required><span class="hint" style="margin:0">這個名稱就是完稿上的 TAG。</span></label>
+    <div class="f full"><span>參考圖（選填）</span><div data-chimgbox>${imgBox()}</div></div>
+    <label class="f full">備註（選填）<textarea name="notes" rows="3" placeholder="例：左眼下有痣、髮色 #3B2A4F、不要畫耳環">${esc(ch ? ch.notes : '')}</textarea></label>
+    <div class="foot full"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">${isNew ? '建立' : '儲存'}</button></div></form>`, {
+    onOpen: (root) => {
+      const box = root.querySelector('[data-chimgbox]');
+      box.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-chimgrm]')) { draft.image = null; } else if (e.target.closest('[data-chimg]')) {
+          const r = await api.pickFiles('refs', { images: true, single: true }); if (!r || !r[0]) return;
+          draft.image = { file: r[0].file, name: r[0].name };
+        } else return;
+        box.innerHTML = tr(imgBox()); if (S.modal) S.modal.dirty = true;
+      });
+    },
+    onSubmit: async (fd) => {
+      const name = String(fd.get('name') || '').trim().replace(/^#+/, '').trim();
+      if (!name) return false;
+      if (home.some((x) => x.name === name && x !== ch)) { toast('已經有同名的角色設定了'); return false; }
+      const t = ch || { id: 'ch' + uid().slice(0, 10) };
+      const oldName = ch ? ch.name : '';
+      Object.assign(t, { name, notes: String(fd.get('notes') || ''), image: draft.image });
+      if (isNew) home.push(t);
+      // 改名：委託裡記下的名稱也一起換（TAG 跟著變）
+      if (oldName && oldName !== name) for (const c of S.db.commissions) for (const r of c.chars || []) if (r.o === o && r.id === t.id) { r.name = name; touch(c); }
+      S.modal = null;
+      await commit(isNew ? '已新增角色設定' : '已儲存角色設定');
+      // 從「我的角色設定」來的：存好回到清單（回傳 false，不要把剛開的清單關掉）
+      if (back) { myCharsModal(); return false; }
+    }
+  });
+}
+
 // ───────── 作品圖庫 ─────────
 // 圖片排列：mas 保持原比例（瀑布流）／sq 正方形格；排序與遞增遞減（只存在這台裝置）
 function lsGet(k, ok, d) { try { const v = localStorage.getItem(k); return ok.includes(v) ? v : d; } catch (e) { return d; } }
@@ -998,7 +1106,7 @@ function layoutSeg(k) {
 function galDate(x) { return x.c.closedAt || x.c.deliveredAt || (x.f.addedAt || '').slice(0, 10) || x.c.startDate || ''; }
 function galText(x) {
   const cl = clientOf(x.c) || {};
-  return [nickOf(cl), cl.name, (cl.tags || []).join(' '), x.c.code, x.c.title, x.c.type, x.label, x.f.caption, x.f.name].join(' ').toLowerCase();
+  return [nickOf(cl), cl.name, (cl.tags || []).join(' '), x.tags.join(' '), x.c.code, x.c.title, x.c.type, x.label, x.f.caption, x.f.name].join(' ').toLowerCase();
 }
 function vGallery() {
   const v = S.view;
@@ -1008,12 +1116,17 @@ function vGallery() {
     if (v.galleryRev) for (const r of c.revisions) if (r.image) items.push({ f: r.image, c, slot: 'rev', label: r.ver, rid: r.id });
   }
   const total = items.length;
-  items.forEach((x) => { x.d = galDate(x); });
+  const tagMemo = new Map(), tagsOf = (c) => { if (!tagMemo.has(c.id)) tagMemo.set(c.id, charTagsOf(c)); return tagMemo.get(c.id); };
+  items.forEach((x) => { x.d = galDate(x); x.tags = tagsOf(x.c); });
+  // 角色設定 TAG：每個 TAG 有幾張（點了只看那個設定）
+  const tagCnt = new Map(); items.forEach((x) => x.tags.forEach((t) => tagCnt.set(t, (tagCnt.get(t) || 0) + 1)));
+  const gtag = tagCnt.has(v.gtag) ? v.gtag : '';
+  if (gtag) items = items.filter((x) => x.tags.includes(gtag));
   const q = (v.gq || '').trim().toLowerCase();
   if (q) items = items.filter((x) => q.split(/\s+/).every((w) => galText(x).includes(w)));
   if (v.gFrom) items = items.filter((x) => x.d && x.d >= v.gFrom);
   if (v.gTo) items = items.filter((x) => x.d && x.d <= v.gTo);
-  const sort = lsGet('al-gsort', ['time', 'client', 'type'], 'time'), asc = lsGet('al-gorder', ['asc', 'desc'], 'desc') === 'asc';
+  const sort = lsGet('al-gsort', ['time', 'client', 'type', 'char'], 'time'), asc = lsGet('al-gorder', ['asc', 'desc'], 'desc') === 'asc';
   const byTime = (a, b) => (b.d || '').localeCompare(a.d || '') || (b.f.addedAt || '').localeCompare(a.f.addedAt || '');
   const dir = (n) => (asc ? -n : n);
   // 分組：名冊順序（跟名冊一樣依暱稱排）、委託種類（依設定裡的種類順序）、完成時間（依月份）
@@ -1022,6 +1135,11 @@ function vGallery() {
     const m = new Map();
     for (const x of items) { const k = x.c.clientId; if (!m.has(k)) m.set(k, { key: k, name: nickOf(clientOf(x.c)) || '（沒有名冊）', link: clientOf(x.c) ? `#/client/${k}` : '', list: [] }); m.get(k).list.push(x); }
     groups = [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant') * (asc ? 1 : -1));
+  } else if (sort === 'char') {
+    // 依角色設定：一張畫了兩個設定就兩組都放；沒選設定的放最後
+    const m = new Map();
+    for (const x of items) for (const k of (x.tags.length ? x.tags : [''])) { if (!m.has(k)) m.set(k, { key: k, name: k ? '#' + k : '沒有角色設定', raw: !!k, list: [] }); m.get(k).list.push(x); }
+    groups = [...m.values()].sort((a, b) => (!a.key ? 1 : !b.key ? -1 : a.key.localeCompare(b.key, 'zh-Hant') * (asc ? 1 : -1)));
   } else if (sort === 'type') {
     const order = [...S.db.settings.commissionTypes];
     const m = new Map();
@@ -1038,10 +1156,10 @@ function vGallery() {
   const cell = (x) => `
     <figure class="thumb"><button class="img" data-act="${x.slot === 'rev' ? 'viewRev' : 'view'}" data-slot="${x.slot}" data-owner="${x.c.id}" data-fid="${x.f.id}" data-rid="${x.rid || ''}" aria-label="檢視">
       ${isImg(x.f) ? timg(x.f) : `<span class="file-ico">${esc(extOf(x.f))}</span>`}</button>
-      <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}${x.d ? ` · <span class="nowrap">${esc(x.d)}</span>` : ''}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}</figcaption></figure>`;
-  const filtered = q || v.gFrom || v.gTo;
+      <figcaption><a href="#/c/${x.c.id}">${esc(nickOf(clientOf(x.c)))}｜${esc(x.c.title)}</a> <span class="sub">${x.slot === 'finals' ? escT(x.label) : esc(x.label)}${x.d ? ` · <span class="nowrap">${esc(x.d)}</span>` : ''}</span>${x.f.caption ? `<div class="sub" style="font-size:12px;white-space:pre-wrap">${esc(x.f.caption)}</div>` : ''}${x.tags.length ? `<div class="chartags">${x.tags.map((t) => charChip(t, t === gtag)).join('')}</div>` : ''}</figcaption></figure>`;
+  const filtered = q || v.gFrom || v.gTo || gtag;
   const sel = (val, t) => `<option value="${val}" ${sort === val ? 'selected' : ''}>${t}</option>`;
-  return `<div class="between"><h1>作品圖庫</h1><div class="row"><label class="chk"><input type="checkbox" data-chg="galleryRev" ${v.galleryRev ? 'checked' : ''}> 也顯示修改過程圖</label>
+  return `<div class="between"><h1>作品圖庫</h1><div class="row">${CLIENT() ? `<button class="btn" data-act="myChars">我的角色設定${S.db.settings.myChars.length ? ` (${S.db.settings.myChars.length})` : ''}</button>` : ''}<label class="chk"><input type="checkbox" data-chg="galleryRev" ${v.galleryRev ? 'checked' : ''}> 也顯示修改過程圖</label>
     ${layoutSeg('al-glay')}
     <div class="seg" role="group" aria-label="一排幾張">${['3', '6', '8'].map((n) => `<button type="button" data-act="gcols" data-v="${n}" aria-pressed="${n === gc}" class="${n === gc ? 'on' : ''}">${n} 欄</button>`).join('')}</div></div></div>
   <div class="row galbar mt">
@@ -1049,11 +1167,12 @@ function vGallery() {
     <label class="row galdate">完成日期 <input type="date" data-chg="gFrom" value="${esc(v.gFrom || '')}" aria-label="開始日期"> ～ <input type="date" data-chg="gTo" value="${esc(v.gTo || '')}" aria-label="結束日期"></label>
     ${filtered ? '<button class="btn sm ghost" data-act="galClear">清除搜尋</button>' : ''}
     <span class="grow"></span>
-    <select data-chg="gSort" aria-label="排序方式" style="width:auto">${sel('client', '依委託人名冊')}${sel('time', '依完成時間')}${sel('type', '依委託種類')}</select>
+    <select data-chg="gSort" aria-label="排序方式" style="width:auto">${sel('client', '依委託人名冊')}${sel('time', '依完成時間')}${sel('type', '依委託種類')}${sel('char', '依角色設定')}</select>
     <button class="btn sm" data-act="gOrder" title="切換遞增／遞減">${asc ? '↑ 遞增' : '↓ 遞減'}</button>
   </div>
+  ${tagCnt.size ? `<div class="tagbar mt" role="group" aria-label="依角色設定篩選" style="align-items:center"><span class="sub">角色設定</span><button class="tchip${gtag ? '' : ' on'}" data-act="gtag" data-tag="" aria-pressed="${!gtag}">全部</button>${[...tagCnt].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant')).map(([t, n]) => `<button class="tchip${t === gtag ? ' on' : ''}" data-act="gtag" data-tag="${esc(t)}" aria-pressed="${t === gtag}">#${esc(t)} ${n}</button>`).join('')}</div>` : ''}
   ${filtered ? `<div class="sub mt">找到 ${items.length} 張（共 ${total} 張）</div>` : ''}
-  ${groups.map((g) => `<div class="galgrp mt">${groups.length > 1 || sort !== 'time' || g.key ? `<h3 class="galh">${g.link ? `<a href="${g.link}">${esc(g.name)}</a>` : escT(g.name)} <span class="sub">${g.list.length} 張</span></h3>` : ''}
+  ${groups.map((g) => `<div class="galgrp mt">${groups.length > 1 || sort !== 'time' || g.key ? `<h3 class="galh">${g.link ? `<a href="${g.link}">${esc(g.name)}</a>` : g.raw ? esc(g.name) : escT(g.name)} <span class="sub">${g.list.length} 張</span></h3>` : ''}
     ${lay === 'mas' ? masWrap(g.list.map(cell), masN(gc), 'gal') : `<div class="thumbs gal fit gcols-${gc}">${g.list.map(cell).join('')}</div>`}</div>`).join('')
     || (total ? '<div class="panel empty mt">沒有符合搜尋條件的作品。</div>' : '<div class="panel empty mt">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>')}`;
 }
@@ -1686,6 +1805,7 @@ function formCommission(c, presetClient) {
     <label class="f full">規格<input type="text" name="spec" value="${esc(c.spec)}" placeholder="例：全身、PSD 拆件約 60 層、4000×6000 px"></label>
     <label class="f full">授權範圍<input type="text" name="license" value="${esc(c.license)}" list="lic-dl" placeholder="例：個人使用，商用另議"><datalist id="lic-dl"><option value="個人使用"><option value="個人直播使用，商用需另議"><option value="商業使用（含周邊）"><option value="買斷"></datalist></label>
     <label class="chk full"><input type="checkbox" name="portfolioOk" ${c.portfolioOk ? 'checked' : ''}> 委託人同意完稿後放作品集</label>
+    <div class="f full" data-q><span>角色設定（這次畫哪個，可多選）</span><div class="col" style="gap:6px" data-charbox>${charPickHtml(charSources(c.clientId, (c.collab || []).map((x) => x.clientId)), new Set((c.chars || []).map((r) => `${r.o}/${r.id}`)), true)}</div></div>
     <div class="f full" data-qhide><span>合委（多人一起出錢委託）</span>
       <span class="hint" style="margin:0">${CLIENT() ? '和別人一起委託時，記下其他合委的人和各自分攤的金額，剩下的就是你要付的。' : '幾個人一起委託同一張時，記下其他合委的人和各自分攤的金額，剩下的算上面選的委託人。'}</span>
       <div class="col" style="gap:6px" data-cbrows>${(c.collab || []).map(collabRow).join('')}</div>
@@ -1729,6 +1849,23 @@ function formCommission(c, presetClient) {
       const sel = root.querySelector('[data-newclient]'), box = root.querySelector('[data-newclient-box]');
       const upd = () => { box.style.display = sel.value === '__new' ? '' : 'none'; };
       sel.addEventListener('change', upd); upd();
+      // 角色設定：換委託人或合委對象時，重列可以選的設定（已勾的保留）
+      const cbox = root.querySelector('[data-charbox]');
+      const refreshChars = () => {
+        const picked = new Set([...cbox.querySelectorAll('[name=charSel]:checked')].map((x) => x.value));
+        const typed = (cbox.querySelector('[name=charNew]') || {}).value || '';
+        const main = sel.value === '__new' ? '' : sel.value;
+        const cids = [...root.querySelectorAll('.collab-row')].map((r) => { const id = r.querySelector('[name=cbcid]').value, nm = r.querySelector('[name=cbname]').value.trim(); return id || (S.db.clients.find((x) => nickOf(x) === nm) || {}).id; });
+        cbox.innerHTML = tr(charPickHtml(charSources(main, cids), picked, true));
+        const ni = cbox.querySelector('[name=charNew]'); if (ni) ni.value = typed;
+      };
+      cbox.addEventListener('change', (e) => { const l = e.target.closest('.charopt'); if (l) l.classList.toggle('on', e.target.checked); });
+      if (!CLIENT()) {
+        sel.addEventListener('change', refreshChars);
+        root.querySelector('[data-cbrows]').addEventListener('change', refreshChars);
+        root.querySelector('[data-cbrows]').addEventListener('click', (e) => { if (e.target.closest('[data-cbrm]')) setTimeout(refreshChars, 0); });
+        const addSel = root.querySelector('[data-cbaddsel]'); if (addSel) addSel.addEventListener('click', () => setTimeout(refreshChars, 0));
+      }
       const f = root.querySelector('form');
       root.querySelectorAll('[data-entry]').forEach((b) => b.addEventListener('click', () => {
         const q = b.dataset.entry === 'quick';
@@ -1799,6 +1936,7 @@ function formCommission(c, presetClient) {
         startDate: fd.get('startDate') || '', deadline: fd.get('deadline') || '', price: Number(fd.get('price')) || 0,
         freeRevisions: Number(fd.get('freeRevisions')) || 0, spec: fd.get('spec') || '', license: fd.get('license') || '',
         portfolioOk: !!fd.get('portfolioOk'), publicNote: fd.get('publicNote') || '', publicMode: fd.get('publicMode') || 'nick', notes: fd.get('notes') || '',
+        chars: M.normCharRefs([...charRefsFrom(fd, CLIENT() ? 'me' : clientId), ...(isNew ? [] : (c.chars || []).filter((r) => !M.charOf(S.db, r)))]),
         collab: (() => { const am = fd.getAll('cbamt'), nt = fd.getAll('cbnote'), ids = fd.getAll('cbid'), cids = fd.getAll('cbcid'); return fd.getAll('cbname').map((n, i) => { const name = String(n || '').trim(), cl = S.db.clients.find((x) => x.id === cids[i]) || S.db.clients.find((x) => nickOf(x) === name); return Object.assign({ id: ids[i] || uid(), name, amount: Number(am[i]) || 0, note: String(nt[i] || '').trim() }, cl && nickOf(cl) === name ? { clientId: cl.id } : {}); }).filter((x) => x.name || x.amount); })()
       });
       if (isNew) {
@@ -2244,7 +2382,7 @@ async function switchBook(b, silent) {
   closeModal(true);
   S.db = await api.switchBook(b);
   S.syncPreview = null;
-  S.view = Object.assign(S.view, { q: '', type: '', payAccount: '', paySource: '', cmp: [], ctag: '' });
+  S.view = Object.assign(S.view, { q: '', type: '', payAccount: '', paySource: '', cmp: [], ctag: '', gtag: '' });
   // 切到另一本帳時不再跳首次設定（備份位置兩本帳共用）
   if (!S.db.settings.setupDone) { S.db.settings.setupDone = true; await api.putDb(S.db); }
   if (location.hash === '#/overview') render(); else location.hash = '#/overview';
@@ -3616,6 +3754,13 @@ function mergeClientInto(from, to, opt) {
   to.refItems = uniq([...(to.refItems || []), ...(from.refItems || [])], (x) => x.url || x.text);
   to.logs = [...(to.logs || []), ...(from.logs || [])];
   to.tags = [...new Set([...(to.tags || []), ...(from.tags || [])])];
+  // 角色設定：同名的併成一個，委託上選的設定改指到新的那筆
+  to.chars = to.chars || [];
+  for (const ch of from.chars || []) {
+    const same = to.chars.find((x) => x.name === ch.name);
+    const dest = same || ch; if (!same) to.chars.push(ch); else if (!same.image && ch.image) same.image = ch.image;
+    for (const c of S.db.commissions) for (const r of c.chars || []) if (r.o === from.id && r.id === ch.id) { r.o = to.id; r.id = dest.id; touch(c); }
+  }
   if (from.notes && from.notes !== to.notes) to.notes = [to.notes, from.notes].filter(Boolean).join('\n');
   // 推薦繪師（委託者帳）指向的委託不變，只是換了繪師
   if (opt.fill) {
@@ -3631,7 +3776,7 @@ function mergeClientInto(from, to, opt) {
   if (opt.del) {
     if (from.avatar && from.avatar.file) api.trashFile(from.avatar.file);
     S.db.clients = S.db.clients.filter((x) => x.id !== from.id);
-  } else { from.records = []; from.refs = []; from.works = []; from.logs = []; }
+  } else { from.records = []; from.refs = []; from.works = []; from.logs = []; from.chars = []; }
 }
 // 名冊裡繪師的作品集：cl.works（圖檔，set＝分類名稱）、cl.workSets（分類與說明）、cl.worksFrom（來源網頁與抓取日期）
 async function fillWorks(target, p) {
@@ -4198,7 +4343,25 @@ const A = {
   ceDel: async (el) => { const list = S.db.settings[el.dataset.key]; const [old] = list.splice(Number(el.dataset.i), 1); await commit(`已刪除「${old}」`); },
   imgLayout: (el) => { lsSet(el.dataset.k, el.dataset.v); render(); },
   gOrder: () => { lsSet('al-gorder', lsGet('al-gorder', ['asc', 'desc'], 'desc') === 'asc' ? 'desc' : 'asc'); render(); },
-  galClear: () => { S.view.gq = ''; S.view.gFrom = ''; S.view.gTo = ''; render(); },
+  galClear: () => { S.view.gq = ''; S.view.gFrom = ''; S.view.gTo = ''; S.view.gtag = ''; render(); },
+  gtag: (el) => { S.view.gtag = S.view.gtag === el.dataset.tag ? '' : el.dataset.tag; render(); },
+  charGo: (el) => { S.view.gtag = el.dataset.tag; S.view.gq = ''; S.view.gFrom = ''; S.view.gTo = ''; closeModal(true); go('#/gallery'); },
+  myChars: () => myCharsModal(),
+  charEdit: (el) => { const o = el.dataset.o; formChar(o, charHome(o).find((x) => x.id === el.dataset.id) || null); },
+  charView: (el) => { const ch = charHome(el.dataset.o).find((x) => x.id === el.dataset.id); if (ch && ch.image) viewer([{ f: ch.image, title: ch.name, note: ch.notes && !PV() ? ch.notes : '' }], 0); },
+  charDel: async (el) => {
+    const o = el.dataset.o, home = charHome(o), ch = home.find((x) => x.id === el.dataset.id); if (!ch) return;
+    const reopen = o === 'me';
+    if (!(await confirmBox(`刪除角色設定「${ch.name}」？`, '已經記在委託上的 TAG 會保留，還是可以在作品圖庫找到這些作品。', '刪除'))) { if (reopen) myCharsModal(); return; }
+    home.splice(home.indexOf(ch), 1);
+    await commit('已刪除角色設定');
+    if (reopen) myCharsModal();
+  },
+  charFromCard: async () => {
+    const list = S.db.settings.myChars;
+    for (const s2 of ((S.db.settings.profile || {}).oc || [])) if (s2.name && !list.some((x) => x.name === s2.name)) list.push({ id: 'ch' + uid().slice(0, 10), name: s2.name, notes: '', image: s2.image && s2.image.file ? { file: s2.image.file, name: s2.image.name || '' } : null });
+    await commit('已從資料卡帶入角色設定'); myCharsModal();
+  },
   gcols: (el) => { try { localStorage.setItem('al-gcols', el.dataset.v); } catch (e) { /* 忽略 */ } render(); },
   lang: (el) => setLangUi(el.dataset.v),
   theme: (el) => { try { localStorage.setItem('al-theme', el.dataset.v); } catch (e) { /* 忽略 */ } applyTheme(); render(); },
