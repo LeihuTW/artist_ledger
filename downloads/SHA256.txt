@@ -1,2 +1,2 @@
-d0cf56af3ab491e7dd290bca5a5adba4fd81150f579a8f55e07856bc496e941c  ArtistLedger-Setup-1.8.2.exe
-a4895616477c9103130c6b22349b6254f6e44429b7a9fa5980f64cdc0519d54b  ArtistLedger-Portable-1.8.2.exe
+97e5da166d9805ec2d624ce520c02a1a84c39541fc7130f0085d2af75f3b9525  ArtistLedger-Setup-1.8.3.exe
+d3fbf3f0c7348e8298a9b63ae4b01628559c8b794d593d72ae3fa4cc93f69ad8  ArtistLedger-Portable-1.8.3.exe
