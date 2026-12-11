@@ -5,14 +5,14 @@
 - **繪師帳**：記錄接到的委託、收款、死線，可以做公開排單。
 - **委託者帳**：記錄你委託繪師的進度、付款、交稿日，並為每位繪師建一張資料卡（排單頁、價目表、收款方式）。
 
-目前版本：**1.8.3**｜製作人 肯茲｜問題回報：leihustore@gmail.com
+目前版本：**1.8.4**｜製作人 肯茲｜問題回報：leihustore@gmail.com
 
 ## 下載
 
 | 版本 | 下載 | 說明 |
 |---|---|---|
-| Windows 安裝版 | [ArtistLedger-Setup-1.8.3.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.3/ArtistLedger-Setup-1.8.3.exe) | 一般使用者選這個 |
-| Windows 免安裝版 | [ArtistLedger-Portable-1.8.3.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.3/ArtistLedger-Portable-1.8.3.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
+| Windows 安裝版 | [ArtistLedger-Setup-1.8.4.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.8.4.exe) | 一般使用者選這個 |
+| Windows 免安裝版 | [ArtistLedger-Portable-1.8.4.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.8.4.exe) | 解壓縮到資料夾就能用，可放隨身碟 |
 | 網頁版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手機瀏覽器打開，加到主畫面 |
 
 檔案檢查碼在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。舊版本可在 [Releases](https://github.com/LeihuTW/artist_ledger/releases) 找到。
@@ -49,6 +49,7 @@
 - **Google 表格統計分頁**：每月收入、各類型件數。
 - **刪除進度階段時分配委託（1.8.1）**：設定的進度階段會在名稱框裡顯示「案件數量」；刪除還有委託的階段時，可以全選或勾幾筆一次移到同一個階段，也能每筆各別選。
 - **角色設定與角色 TAG（1.8.3）**：委託人有好幾個角色時，各建一個設定（名稱、參考圖、備註）；新增委託時選這次畫哪個（可多選、合委也行），完稿自動帶上設定名稱的 TAG，在作品圖庫點 TAG 就能找到同一個角色的所有作品。委託者身分也能建立自己的角色設定。
+- **連線代碼防打錯（1.8.4）**：接手機或另一台電腦時，按「貼上」或掃 QR code 帶入連線代碼，會自動去掉空白換行，並即時告訴你代碼正確、不完整，或貼成了同步網址。委託頁也會直接顯示這次畫的角色設定。
 - **匯率備用來源（1.8.2）**：臺灣銀行匯率抓不到時，改用國際參考匯率（中間價）自動填入，並註明不是臺銀牌告。
 - **外幣收付款**：記收款／付款時可選美元、日幣、人民幣、歐元、英鎊、港幣（設定裡還能加韓元、澳幣、新加坡幣等），自動抓臺灣銀行今天的牌告匯率換成台幣（抓不到時用國際參考匯率；匯率可自己改）。
 - **PayPal 手續費**：收款方式是 PayPal 時，算出手續費和大概實收多少（預設 4.4% ＋ 固定費、換台幣約 4% 匯差，可在設定修改）。
@@ -63,19 +64,19 @@
 ## 電腦版（Windows 10／11）
 
 ### 安裝版
-1. 下載 `ArtistLedger-Setup-1.8.3.exe` 並執行。
+1. 下載 `ArtistLedger-Setup-1.8.4.exe` 並執行。
 2. Windows 若跳出「Windows 已保護您的電腦」，按「其他資訊 › 仍要執行」（程式沒有付費的程式碼簽章，所以會出現這個提示）。
 3. 不需要系統管理員權限。資料存在「文件\ArtistLedger」，解除安裝時不會刪除。
 4. 第一次開啟會有設定精靈，記得到「設定與備份」加一個備份位置。
 
 ### 免安裝版
-1. 下載 `ArtistLedger-Portable-1.8.3.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
+1. 下載 `ArtistLedger-Portable-1.8.4.exe` 並執行，選一個資料夾（例如 `D:\ArtistLedger-Portable`），程式會解壓縮到那裡。
 2. 之後執行資料夾裡的 `ArtistLedger.exe`。資料存在同資料夾的 `data`，整個資料夾可以帶著走。
 3. 請不要刪掉資料夾裡的 `portable.txt`，也不要放在「Program Files」。
 4. 免安裝版沒有開始功能表捷徑，Windows 可能不會跳提醒，到「設定與備份」按「建立桌面與開始功能表捷徑」即可。
 
 ### 從舊版升級
-**1.7.5 起可以自動更新**：「設定與備份 › 版本更新」可選「自動檢查，只通知我」（有新版時按「下載並更新」）或「自動下載，關閉程式時更新」。自動更新只換程式檔，帳本資料不會動，會先比對 SHA-256 檢查碼。1.7.4 以前的版本請手動安裝一次 1.8.3。
+**1.7.5 起可以自動更新**：「設定與備份 › 版本更新」可選「自動檢查，只通知我」（有新版時按「下載並更新」）或「自動下載，關閉程式時更新」。自動更新只換程式檔，帳本資料不會動，會先比對 SHA-256 檢查碼。1.7.4 以前的版本請手動安裝一次 1.8.4。
 
 直接安裝新版即可，資料不會消失。若有用 Google 表格同步，請到「Google 表格同步」頁重新複製同步腳本，貼到 Apps Script 全部取代並存檔，再到「部署 › 管理部署作業 › ✏️ 編輯 › 版本：新版本 › 部署」。**只存檔不會更新網址上跑的版本，一定要部署新版本。** 1.6.5 起發布設定／作品集網頁需要第 9 版腳本（別人用名片代碼加入你時才拿得到圖）；1.7.0 的手機網頁版要讀短名片代碼需要第 10 版；1.7.1 要讓網頁上的 GIF 會動需要第 12 版。1.7.4 的手機抓匯率、自訂縮網址需要第 13 版（1.7.5 起更新後會自動提示）。**更新時請用「編輯 › 新版本」，不要按「新增部署作業」，網址才不會變**（印出去的 QR code 才不會失效）。
 
