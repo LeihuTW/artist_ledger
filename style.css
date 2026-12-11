@@ -83,6 +83,7 @@ label.chk{display:flex;gap:8px;align-items:center;min-height:30px;cursor:pointer
 .bar > i{display:block;height:100%;background:var(--pri)}
 .bar.big{height:8px;border-radius:4px}
 .warnc{color:var(--warn);font-weight:500}
+.okc{color:var(--ok);font-weight:600}
 .badc{color:var(--bad);font-weight:700}
 
 table.t{width:100%;border-collapse:collapse}

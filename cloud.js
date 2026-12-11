@@ -11,8 +11,23 @@ function makeCode(url, token) {
   const b64 = typeof Buffer !== 'undefined' ? Buffer.from(raw, 'utf8').toString('base64') : btoa(unescape(encodeURIComponent(raw)));
   return 'AL1-' + b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+// 貼上的文字先整理：去掉空白、換行、看不見的字元，從整段文字（或 #/link/ 網址）裡找出 AL1- 代碼
+function cleanCode(text) {
+  const s = String(text || '').replace(/[\s\u200b-\u200d\ufeff\u00a0]+/g, '');
+  const m = s.match(/AL1[-‐－–—]([A-Za-z0-9_\-+/=]+)/i);
+  return m ? 'AL1-' + m[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '';
+}
+// 輸入時即時檢查：ok／empty／url（貼成同步網址）／short（不完整）／bad（不是代碼）
+function checkCode(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return { kind: 'empty' };
+  const code = cleanCode(raw);
+  if (code) { const r = readCode(code); return r ? { kind: 'ok', code, url: r.url } : { kind: 'short', code }; }
+  if (/script\.google(usercontent)?\.com/i.test(raw)) return { kind: 'url' };
+  return { kind: 'bad' };
+}
 function readCode(code) {
-  const m = String(code || '').trim().match(/^AL1-([A-Za-z0-9_-]+)$/);
+  const m = cleanCode(code).match(/^AL1-([A-Za-z0-9_-]+)$/);
   if (!m) return null;
   try {
     const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -175,6 +190,6 @@ async function syncCases(db, { call, post, myName }) {
 }
 const hasCaseWork = (db) => db.commissions.some((c) => (c.share && c.share.key) || (c.follow && c.follow.key));
 
-const API = { makeCode, readCode, syncBook, syncCases, casePayload, cleanCaseData, caseLink, parseCaseLink, hasCaseWork, CASE_KEY };
+const API = { makeCode, readCode, cleanCode, checkCode, syncBook, syncCases, casePayload, cleanCaseData, caseLink, parseCaseLink, hasCaseWork, CASE_KEY };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Cloud = API;
 })();

@@ -565,6 +565,7 @@ function vCommission(id) {
 
   <div class="split mt">
     <div class="main">
+      ${commCharPanel(c)}
       <section class="panel">
         <div class="between">
           <h2>修改過程圖面紀錄</h2>
@@ -1032,7 +1033,7 @@ function charCountMap() {
   for (const c of S.db.commissions) for (const t of charTagsOf(c)) m.set(t, (m.get(t) || 0) + c.finals.length);
   return m;
 }
-function charCards(o, list) {
+function charCards(o, list, noDel) {
   const cnt = charCountMap();
   return `<div class="charcards">${list.map((ch) => `<div class="charcard">
     ${ch.image && isImg(ch.image) ? `<button class="img" data-act="charView" data-o="${esc(o)}" data-id="${esc(ch.id)}" aria-label="看設定圖">${timg(ch.image)}</button>` : '<div class="img noimg" aria-hidden="true">🎭</div>'}
@@ -1040,7 +1041,7 @@ function charCards(o, list) {
       ${ch.notes ? `<div class="sub" style="white-space:pre-wrap;font-size:12.5px">${PV() ? '（隱私模式中不顯示）' : esc(ch.notes)}</div>` : ''}
       <div class="row" style="gap:6px;margin-top:6px">${ch.name ? `<button type="button" class="btn sm" data-act="charGo" data-tag="${esc(ch.name)}">作品 ${cnt.get(ch.name) || 0} 張</button>` : ''}
         <button type="button" class="btn sm ghost" data-act="charEdit" data-o="${esc(o)}" data-id="${esc(ch.id)}">編輯</button>
-        <button type="button" class="btn sm ghost danger" data-act="charDel" data-o="${esc(o)}" data-id="${esc(ch.id)}">刪除</button></div></div>
+        ${noDel ? '' : `<button type="button" class="btn sm ghost danger" data-act="charDel" data-o="${esc(o)}" data-id="${esc(ch.id)}">刪除</button>`}</div></div>
   </div>`).join('')}</div>`;
 }
 function charPanel(cl) {
@@ -1048,6 +1049,22 @@ function charPanel(cl) {
   return `<section class="panel"><div class="between"><h2 style="margin:0">角色設定</h2><button class="btn sm pri" data-act="charEdit" data-o="${cl.id}" data-id="">＋ 新增角色設定</button></div>
     <p class="hint">委託人有好幾個角色時，在這裡各建一個設定（名稱、參考圖、備註）。新增委託時選這次畫哪一個，完稿就會自動帶上設定名稱的 TAG。</p>
     ${list.length ? charCards(cl.id, list) : ''}</section>`;
+}
+// 單筆委託頁：這次畫的角色設定（設定圖、備註），不用進編輯畫面就看得到
+function commCharPanel(c) {
+  const refs = c.chars || [];
+  if (!refs.length) return '';
+  const groups = new Map(), gone = [];
+  for (const r of refs) {
+    const ch = M.charOf(S.db, r);
+    if (!ch) { if (r.name) gone.push(r.name); continue; }
+    if (!groups.has(r.o)) groups.set(r.o, []);
+    groups.get(r.o).push(ch);
+  }
+  const many = groups.size > 1;
+  return `<section class="panel"><div class="between"><h2 style="margin:0">角色設定（這次畫的）</h2><button type="button" class="btn sm ghost" data-act="editC" data-id="${c.id}">更改</button></div>
+    ${[...groups].map(([o, list]) => `${many ? `<div class="sub" style="margin-top:10px">${esc(o === 'me' ? '我的角色設定' : nickOf(client(o) || {}))}</div>` : ''}${charCards(o, list, true)}`).join('')}
+    ${gone.length ? `<p class="hint">已刪除的設定（只留 TAG）：${gone.map((n) => '#' + esc(n)).join('、')}</p>` : ''}</section>`;
 }
 // 委託者帳：我的角色設定（從收稿圖庫打開）
 function myCharsModal() {
@@ -1178,6 +1195,22 @@ function vGallery() {
 }
 
 // ───────── Google 表格同步 ─────────
+// 連線代碼輸入框下方的即時檢查（自動去掉空白換行，告訴使用者哪裡不對）
+function codeHint(v) {
+  const c = Cloud.checkCode(v);
+  if (c.kind === 'empty') return escT('建議按「貼上」或掃 QR code，不要用手打：代碼很長，打錯一個字就連不上。');
+  if (c.kind === 'ok') return `<span class="okc">✓ ${escT('代碼正確，按「連線」就好')}</span>`;
+  if (c.kind === 'short') return `<span class="warnc">${escT('代碼不完整或有打錯的字（AL1- 後面那一長串要一字不漏）。請回到另一台裝置按「複製」，再按這裡的「貼上」；手機可以直接掃 QR code。')}</span>`;
+  if (c.kind === 'url') return `<span class="warnc">${escT('這是同步腳本的網址，不是連線代碼。連線代碼在已設定好的那台裝置「Google 表格同步」頁，AL1- 開頭。如果這是你第一台設定的裝置，請改選上面的「① 這是我第一台設定的裝置」。')}</span>`;
+  return `<span class="warnc">${escT('這不是連線代碼：連線代碼是 AL1- 開頭的一長串英數字。')}</span>`;
+}
+function updCodeHint(inp) {
+  const f = inp.closest('form'), c = Cloud.checkCode(inp.value);
+  const h = f && f.parentElement.querySelector('[data-code-hint]'); if (h) h.innerHTML = tr(codeHint(inp.value));
+  const b = f && f.querySelector('[data-code-go]'); if (b) b.disabled = c.kind !== 'ok';
+  // 整理過的代碼直接放回輸入框（去掉空白換行），游標放最後
+  if (c.code && c.kind === 'ok' && inp.value !== c.code) inp.value = c.code;
+}
 function syncUrlHint(u) {
   const c = Sheets.checkExecUrl(u);
   return c.msg ? `<span class="warnc">${esc(c.msg)}</span>` : '';
@@ -1470,7 +1503,8 @@ function setupPanel() {
     ${path === 'join' ? `<ol class="ssteps">
       ${step(1, false, '在已經設定好的那台裝置找到連線代碼', '打開那台電腦的<b>「Google 表格同步」</b>頁，最上方「已連上你的 Google 試算表」區塊裡有<b>連線代碼</b>（<span class="mono">AL1-</span> 開頭）和 QR code。')}
       ${WEB() ? step(2, false, '用這支手機掃 QR code', '<button class="btn sm pri" data-act="qrScan">掃描 QR code 連線</button> <span class="hint">或用手機相機直接掃電腦上的 QR code。</span>') : ''}
-      ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', `<form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" placeholder="AL1- 開頭的連線代碼" aria-label="貼上連線代碼"><button class="btn pri" type="submit">連線</button></form>
+      ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', `<form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" data-code-in placeholder="AL1- 開頭的連線代碼" aria-label="貼上連線代碼" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn" data-act="pasteCode">貼上</button><button class="btn pri" type="submit" data-code-go disabled>連線</button></form>
+        <div class="sub" data-code-hint style="margin-top:4px">${escT('建議按「貼上」或掃 QR code，不要用手打：代碼很長，打錯一個字就連不上。')}</div>
         <span class="keywarn">連線代碼等於你的帳本鑰匙：請直接在自己的裝置之間複製貼上，不要用 LINE 或 Email 傳送。</span>`)}
     </ol>` : ''}
     ${WEB() ? `<p class="hint" style="margin:0">${escT(IMG_SYNC_TIP)}</p>` : ''}
@@ -1721,7 +1755,8 @@ function openModal(html, opts = {}) {
   if (f) { opts.hasForm = true; f.addEventListener('input', () => { opts.dirty = true; }); f.addEventListener('change', () => { opts.dirty = true; }); }
   if (f) f.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const ok = await opts.onSubmit(new FormData(f), f);
+    // 只有「關閉」按鈕的說明視窗沒有 onSubmit，按了直接關掉（以前會出錯、按了沒反應）
+    const ok = opts.onSubmit ? await opts.onSubmit(new FormData(f), f) : true;
     if (ok !== false) closeModal();
   });
   const first = root.querySelector('input:not([type=hidden]),select,textarea,button');
@@ -4230,6 +4265,14 @@ const A = {
     const bad = rs.find((x) => !x.ok), inc = rs.reduce((a, x) => a + (x.incoming || 0), 0);
     toast(bad ? `同步失敗：${bad.error}` : !rs.length ? '還沒有設定同步' : `${rs.every((x) => x.casesOnly) ? '共享個案已更新' : '電腦與手機已同步'}${inc ? `，收到 ${inc} 則新訊息` : ''}`, 5000);
   },
+  pasteCode: async (el) => {
+    const inp = el.closest('form').querySelector('[data-code-in]');
+    let t = '';
+    try { t = await api.readText(); } catch (e) { t = ''; }
+    if (!t) { inp.focus(); toast('讀不到剪貼簿：請在輸入框長按（或按右鍵）選「貼上」', 4500); return; }
+    inp.value = t; updCodeHint(inp);
+    if (Cloud.checkCode(t).kind !== 'ok') inp.focus();
+  },
   copyCode: async () => { await api.copyText((S.cloud || {}).code || ''); toast('已複製連線代碼。請直接貼到另一台裝置，不要用 LINE 或 Email 傳送', 5000); },
   openWidget: () => api.openWidget(),
   newCommission: () => formCommission(),
@@ -4828,6 +4871,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   // 貼上同步網址後，不用先離開輸入框，「立即同步」就能按
+  if (e.target.matches && e.target.matches('[data-code-in]')) { updCodeHint(e.target); return; }
   if (e.target.matches && e.target.matches('[data-chg="syncUrl"]')) {
     const v = e.target.value.trim();
     document.querySelectorAll('[data-act="runSync"]').forEach((b) => { b.disabled = !v || S.syncRunning; });
@@ -4874,7 +4918,9 @@ document.addEventListener('submit', async (e) => {
     return;
   }
   if (f.dataset.form === 'cloudCode') {
-    const r = await api.cloudSet({ code: String(fd.get('code') || '') });
+    const ck = Cloud.checkCode(fd.get('code'));
+    if (ck.kind !== 'ok') { const i = f.querySelector('[data-code-in]'); if (i) updCodeHint(i); toast(ck.kind === 'empty' ? '請先貼上連線代碼' : '連線代碼不正確，請看輸入框下方的說明', 4000); return; }
+    const r = await api.cloudSet({ code: ck.code });
     if (r.error) { toast(r.error); return; }
     S.cloud = r; render(); toast('已連線，開始同步…'); A.runCloud();
   }

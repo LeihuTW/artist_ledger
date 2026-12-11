@@ -393,6 +393,7 @@ window.api = {
     }
     download(name, blob); return { ok: true };
   },
+  readText: async () => { try { return await navigator.clipboard.readText(); } catch (e) { return ''; } },
   copyText: async (t) => { try { await navigator.clipboard.writeText(String(t || '')); } catch (e) { prompt('請複製：', String(t || '')); } return true; },
   changeDataDir: async () => ({ ok: false }),
 
