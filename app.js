@@ -1254,6 +1254,7 @@ function vSync() {
     ${s.url ? `<button class="btn pri" data-act="runSync" ${S.syncRunning ? 'disabled' : ''}>更新工作表</button>` : ''}</div></div>
   ${s.url ? `<div class="sub mt">工作表：${status}</div>` : ''}
   ${s.url && m.lastSyncError && !S.syncRunning ? syncErrHelp(m.lastSyncError.message) : ''}
+  ${bookUrlMismatch()}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7"><b>請不要把整份試算表設成「知道連結的人都能檢視」</b>，裡面也有收款明細和內部資料。${cl ? '' : '要給委託人看進度，請分享下方的「公開網址」。'}如果以前用過「檔案 › 共用 › 發布到網路」，請回到試算表取消發布。</div>
   ${s.url || connected ? `<details class="panel mt adv"><summary><b>打開試算表是空白的？</b></summary>${sheetTabsHelp(cl)}</details>` : ''}
   ${s.url && m.pageVer && m.pageVer < 4 ? '<div class="warnpanel mt" style="padding:10px 14px">v1.4 更新了同步腳本（新增共享個案頁）。請按「複製同步腳本」，到 Apps Script 全部貼上取代，再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署一次。</div>' : ''}
@@ -1475,6 +1476,32 @@ function sheetFirstTip() {
 }
 // 同步頁上方：還沒連線時是「設定精靈」，連線後是「已連線＋連接其他裝置」
 const SHEETS_NEW = 'https://sheets.new';
+// 貼上連線代碼的表單（初次連線、和連線代碼過期要重貼時共用）
+const codeForm = () => `<form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" data-code-in placeholder="AL1- 開頭的連線代碼" aria-label="貼上連線代碼" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn" data-act="pasteCode">貼上</button><button class="btn pri" type="submit" data-code-go disabled>連線</button></form>
+        <div class="sub" data-code-hint style="margin-top:4px">${escT('建議按「貼上」或掃 QR code，不要用手打：代碼很長，打錯一個字就連不上。')}</div>
+        <span class="keywarn">連線代碼等於你的帳本鑰匙：請直接在自己的裝置之間複製貼上，不要用 LINE 或 Email 傳送。</span>`;
+// 電腦與手機同步回「同步密碼不正確」：分清楚是連線代碼舊了（重貼新代碼），還是腳本裡的密碼舊了（重新複製腳本部署）
+function cloudTokenHelp() {
+  const c = S.cloud || {};
+  const fromCode = !!(c.url && c.token);
+  const sameBook = Object.values(c.books || {}).some((b) => b.url && b.token && b.token === c.token && Sheets.checkExecUrl(b.url).url === Sheets.checkExecUrl(c.url).url);
+  let body;
+  if (WEB()) body = `<b>這支手機的連線代碼是舊的。</b>電腦那邊按過「重新產生」同步密碼，腳本已經換成新密碼，手機還拿著舊的。<br>請打開電腦版「Google 表格同步」頁，按「顯示 QR code」用下面的按鈕重新掃描，或複製新的連線代碼貼在下面：
+      <div class="row mt"><button class="btn sm pri" data-act="qrScan">重新掃描 QR code</button></div><div class="mt">${codeForm()}</div>`;
+  else if (fromCode && !sameBook) body = `<b>這台電腦的連線代碼是舊的。</b>這台電腦是用連線代碼接上的，設定同步的那台電腦後來重新產生過同步密碼。請到那台電腦的「Google 表格同步」頁複製新的連線代碼，貼在下面：<div class="mt">${codeForm()}</div>`;
+  else body = `<b>Apps Script 裡的同步密碼和這台電腦的不一樣。</b>如果剛按過「重新產生」，請按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。<br>部署好之後，<b>手機要重新貼一次這台電腦的新連線代碼</b>（或重新掃描下面的 QR code）。<div class="row mt"><button class="btn sm pri" data-act="copyScript">複製同步腳本</button></div>`;
+  return `<div class="warnpanel synchelp" style="padding:12px 16px;line-height:1.75">${body}</div>`;
+}
+// 繪師帳和委託者帳的表格同步網址不一樣：電腦與手機同步只會用一個腳本，提醒一下
+function bookUrlMismatch() {
+  const bk = (S.cloud || {}).books || {}, me = bk[BOOK()] || {}, otherB = BOOK() === 'artist' ? 'client' : 'artist', ot = bk[otherB] || {};
+  if (!me.url || !ot.url) return '';
+  const a = Sheets.checkExecUrl(me.url).url, b = Sheets.checkExecUrl(ot.url).url;
+  if (!a || !b || a === b) return '';
+  const tail = (u) => '…' + u.replace(/\/exec$/, '').slice(-8) + '/exec';
+  return `<div class="warnpanel mt" style="padding:10px 14px;line-height:1.7"><b>${escT('繪師帳和委託者帳的同步網址不一樣')}</b>（${escT('這一本')}：<span class="mono">${esc(tail(a))}</span>，${escT(otherB === 'artist' ? '繪師帳' : '委託者帳')}：<span class="mono">${esc(tail(b))}</span>）。${escT('電腦與手機同步只會用連線代碼裡的那一個腳本；如果不是刻意分成兩份試算表，建議兩本帳用同一個網址，不然很容易一邊更新了密碼、另一邊還是舊的。')}
+    <div class="row mt"><button class="btn sm" data-act="syncUseOther">${escT(otherB === 'artist' ? '改用繪師帳的網址' : '改用委託者帳的網址')}</button></div></div>`;
+}
 function setupPanel() {
   const path = S.view.syncPath || '';
   const s = S.db.settings.sync;
@@ -1503,9 +1530,7 @@ function setupPanel() {
     ${path === 'join' ? `<ol class="ssteps">
       ${step(1, false, '在已經設定好的那台裝置找到連線代碼', '打開那台電腦的<b>「Google 表格同步」</b>頁，最上方「已連上你的 Google 試算表」區塊裡有<b>連線代碼</b>（<span class="mono">AL1-</span> 開頭）和 QR code。')}
       ${WEB() ? step(2, false, '用這支手機掃 QR code', '<button class="btn sm pri" data-act="qrScan">掃描 QR code 連線</button> <span class="hint">或用手機相機直接掃電腦上的 QR code。</span>') : ''}
-      ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', `<form class="row" data-form="cloudCode" style="flex-wrap:nowrap"><input type="text" name="code" data-code-in placeholder="AL1- 開頭的連線代碼" aria-label="貼上連線代碼" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn" data-act="pasteCode">貼上</button><button class="btn pri" type="submit" data-code-go disabled>連線</button></form>
-        <div class="sub" data-code-hint style="margin-top:4px">${escT('建議按「貼上」或掃 QR code，不要用手打：代碼很長，打錯一個字就連不上。')}</div>
-        <span class="keywarn">連線代碼等於你的帳本鑰匙：請直接在自己的裝置之間複製貼上，不要用 LINE 或 Email 傳送。</span>`)}
+      ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', codeForm())}
     </ol>` : ''}
     ${WEB() ? `<p class="hint" style="margin:0">${escT(IMG_SYNC_TIP)}</p>` : ''}
   </section>`;
@@ -1522,6 +1547,7 @@ function connectedPanel() {
   return `<section class="panel mt col">
     <div class="between"><h2>✓ 已連上你的 Google 試算表</h2><div class="row">${sm.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(sm.sheetUrl)}">開啟試算表 ↗</button>` : ''}<button class="btn pri" data-act="runCloud" ${eff.url && !S.cloudRunning ? '' : 'disabled'}>立即同步</button></div></div>
     <div class="sub">${status}</div>
+    ${m.error && /同步密碼/.test(m.error) && !S.cloudRunning ? cloudTokenHelp() : c.relinkAt && !WEB() ? `<div class="warnpanel" style="padding:10px 14px;line-height:1.7">${escT('這台電腦的同步密碼已經換新，連線代碼也跟著變了。手機或其他電腦如果顯示「同步密碼不正確」，請重新掃描下面的 QR code，或貼上新的連線代碼。')} <button class="btn sm" data-act="relinkOk">知道了</button></div>` : ''}
     <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。圖片不走同步：電腦版在「設定與備份」把「Google 雲端」加進備份位置後，手機會自動從雲端備份下載缺的圖片。</p>
     ${imgPanel()}
     <label class="chk"><input type="checkbox" data-chg="cloudAuto" ${c.auto !== false ? 'checked' : ''}> 自動同步</label>
@@ -2854,7 +2880,7 @@ async function ocCheckScript() {
   const where = `${I18N.L('目前連到的網址')}：${url}`;
   if (!r.ok) {
     const m = String(r.error || '');
-    if (/同步密碼/.test(m)) { await alertBox('同步密碼對不上', `${where}\n\n${I18N.L('這個網址的腳本裡的同步密碼，和程式裡的不一樣。請按「複製同步腳本」重新貼到 Apps Script，存檔後用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。')}`); return false; }
+    if (/同步密碼/.test(m)) { await alertBox('同步密碼對不上', `${where}\n\n${I18N.L('這個網址的腳本裡的同步密碼，和程式裡的不一樣。請按「複製同步腳本」重新貼到 Apps Script，存檔後用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。')}\n\n${I18N.L('如果這台電腦是用連線代碼接上的，可能是代碼裡的密碼舊了：請到設定同步的那台電腦複製新的連線代碼，在「Google 表格同步」頁重新貼上。')}`); return false; }
     if (Sheets.needsScriptUpdate(m)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址上還是沒綁定試算表的舊版腳本（第 6 版以前）。如果你已經在新的專案部署了新版，請把新的 /exec 網址貼到「Google 表格同步」的網址欄；否則照下面步驟更新。')}`, 'oc'); return false; }
     if (/JSON|exec|ENOTFOUND|fetch|ERR_/i.test(m)) { await alertBox('連不上同步腳本', `${where}\n\n${I18N.L('這個網址沒有回應正確的結果，常見原因是舊的 Apps Script 專案已經刪掉或停用。請到 Apps Script「部署 › 管理部署作業」複製新的「網頁應用程式」網址（/exec 結尾），貼到「Google 表格同步」的網址欄。')}\n\n${I18N.L('錯誤訊息')}：${m}`); return false; }
     throw new Error(m || '發布失敗');
@@ -4260,10 +4286,19 @@ const A = {
   runCloud: async () => {
     S.cloudRunning = true; render();
     const r = await api.runCloud();
-    S.cloudRunning = false; S.db = await api.getDb(); render();
+    S.cloudRunning = false; S.db = await api.getDb(); S.cloud = await api.cloudGet(); render();
     const rs = Object.values(r || {}).filter((x) => x && !(x.ok === false && /還沒有設定同步/.test(x.error || '')));
     const bad = rs.find((x) => !x.ok), inc = rs.reduce((a, x) => a + (x.incoming || 0), 0);
     toast(bad ? `同步失敗：${bad.error}` : !rs.length ? '還沒有設定同步' : `${rs.every((x) => x.casesOnly) ? '共享個案已更新' : '電腦與手機已同步'}${inc ? `，收到 ${inc} 則新訊息` : ''}`, 5000);
+  },
+  relinkOk: async () => { S.cloud = await api.cloudSet({ relinkDone: true }); render(); },
+  syncUseOther: async () => {
+    const bk = (S.cloud || {}).books || {}, ot = bk[BOOK() === 'artist' ? 'client' : 'artist'] || {};
+    if (!ot.url) return;
+    if (!(await confirmBox('改用另一本帳的同步網址？', '這本帳的 Google 表格同步會改寫到另一本帳用的那份試算表（同一個 Apps Script），兩本帳的同步密碼也會一致。原本這個網址的試算表不會被刪掉。', '改用同一個網址'))) return;
+    const old = S.db.settings.sync.url;
+    S.db.settings.sync.url = ot.url; S.db.settings.sync.token = ot.token; await commit('已改用同一個同步網址');
+    S.cloud = await followSyncUrl(old); render(); A.runSync();
   },
   pasteCode: async (el) => {
     const inp = el.closest('form').querySelector('[data-code-in]');
@@ -4657,7 +4692,7 @@ const A = {
   },
   newToken: async () => {
     if (S.db.settings.sync.token && !(await confirmBox('重新產生同步密碼？', '舊的腳本會失效，需要重新複製腳本貼到 Apps Script 並重新部署；手機也要重新貼上連線代碼。', '重新產生'))) return;
-    await api.newToken(); S.db = await api.getDb(); S.cloud = await api.cloudGet(); render(); toast('已產生新的同步密碼：記得重新複製腳本貼到 Apps Script 並部署新版本', 6000);
+    await api.newToken(); S.db = await api.getDb(); S.cloud = await api.cloudGet(); render(); toast('已產生新的同步密碼：記得重新複製腳本貼到 Apps Script 並部署新版本；手機要重新貼上新的連線代碼', 8000);
   },
   openPublic: () => api.openPublicPage(),
   exportPublic: async () => { const r = await api.exportPublicPage(); if (r.ok) toast('已匯出排單網頁'); },
@@ -4989,7 +5024,7 @@ document.addEventListener('drop', async (e) => {
 window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; render(); $('#view').scrollTop = 0; });
 
 // 程式更新後：如果這一版需要較新的同步腳本，跳提示帶使用者去更新（每台裝置、每個版本只主動提醒一次）
-const SCRIPT_VER = 14;
+const SCRIPT_VER = 15;
 async function afterUpdateScriptCheck() {
   let last = ''; try { last = localStorage.getItem('al-lastver') || ''; } catch (e) { /* 讀不到就當第一次 */ }
   const now = (S.info && S.info.version) || '';
@@ -5012,14 +5047,15 @@ const SCRIPT_NEEDS = [
   { v: 9, t: '發布作品集／設定網頁' },
   { v: 12, t: '作品集網頁放 GIF 動圖（網頁上限 20MB）' },
   { v: 13, t: '手機版抓臺灣銀行匯率、自訂縮網址' },
-  { v: 14, t: '自動刪掉試算表裡空白的「工作表1」，把公開排單表排在最前面' }
+  { v: 14, t: '自動刪掉試算表裡空白的「工作表1」，把公開排單表排在最前面' },
+  { v: 15, t: 'Google 雲端備份自動清掉 60 天前的舊快照，不再一直累積' }
 ];
 // ───────── 啟動 ─────────
 (async () => {
   S.info = await api.info();
   S.db = await api.getDb();
   S.cloud = api.cloudGet ? await api.cloudGet() : null;
-  if (api.onCloudState) api.onCloudState((x) => { S.cloudRunning = x.running; if (!S.modal) { if (!x.running) render(); else sideStatus(); } });
+  if (api.onCloudState) api.onCloudState(async (x) => { S.cloudRunning = x.running; if (!x.running) { try { S.cloud = await api.cloudGet(); } catch (e) { /* 留著舊的 */ } } if (!S.modal) { if (!x.running) render(); else sideStatus(); } });
   api.onDbChanged((db) => {
     if (JSON.stringify(db) === JSON.stringify(S.db)) return;
     if (S.modal) { S.pendingDb = db; return; }

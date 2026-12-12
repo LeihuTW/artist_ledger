@@ -109,7 +109,19 @@ function cloudConf() {
 }
 function cloudInfo() {
   const eff = cloudConf();
-  return { url: st.config.cloud.url, token: st.config.cloud.token, auto: st.config.cloud.auto, effective: eff, code: eff.url && eff.token ? Cloud.makeCode(eff.url, eff.token) : '' };
+  const books = {}; for (const b of M.BOOKS) { const s = st.dbs[b] && st.dbs[b].settings.sync; books[b] = s ? { url: s.url || '', token: s.token || '' } : { url: '', token: '' }; }
+  return { url: st.config.cloud.url, token: st.config.cloud.token, auto: st.config.cloud.auto, effective: eff, code: eff.url && eff.token ? Cloud.makeCode(eff.url, eff.token) : '', relinkAt: '', books };
+}
+const sameExec = (a, b) => { const x = Sh.checkExecUrl(a).url, y = Sh.checkExecUrl(b).url; return !!x && x === y; };
+// 同一個腳本換了密碼（貼了新的連線代碼、或在這裡重新產生）：用同一個網址的帳本表格同步設定一起換新
+function followToken(url, tok, except) {
+  const changed = [];
+  for (const d of Object.values(st.dbs)) {
+    const s = d.settings.sync;
+    if (d === except || !s.url || s.token === tok) continue;
+    if (sameExec(s.url, url)) { s.token = tok; changed.push(d); }
+  }
+  return changed;
 }
 async function casePost(url, body) {
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(String(url || ''))) throw new Error('共享個案網址不正確');
@@ -331,7 +343,11 @@ window.api = {
   cloudGet: async () => { await ready; return cloudInfo(); },
   cloudSet: async (c) => {
     await ready; c = c || {};
-    if (typeof c.code === 'string') { const r = Cloud.readCode(c.code); if (!r) return { error: '連線代碼不正確，請從電腦版重新複製' }; st.config.cloud.url = r.url; st.config.cloud.token = r.token; }
+    if (typeof c.code === 'string') {
+      const r = Cloud.readCode(c.code); if (!r) return { error: '連線代碼不正確，請從電腦版重新複製' };
+      st.config.cloud.url = r.url; st.config.cloud.token = r.token;
+      for (const d of followToken(r.url, r.token)) { await saveDb(d); if (d === cur()) emit('db', JSON.parse(JSON.stringify(d))); }
+    }
     if (typeof c.url === 'string' && st.config.cloud.url) st.config.cloud.url = c.url.trim();
     if (typeof c.auto === 'boolean') st.config.cloud.auto = c.auto;
     await saveConfig();
@@ -406,8 +422,12 @@ window.api = {
   runSync: () => runSheets(),
   newToken: async () => {
     const a = new Uint8Array(12); crypto.getRandomValues(a);
-    cur().settings.sync.token = Array.from(a).map((x) => x.toString(16).padStart(2, '0')).join('');
-    await saveDb(cur()); return cur().settings.sync.token;
+    const s = cur().settings.sync, old = s.token, tok = Array.from(a).map((x) => x.toString(16).padStart(2, '0')).join('');
+    s.token = tok;
+    for (const d of followToken(s.url, tok, cur())) await saveDb(d);
+    const c = st.config.cloud;
+    if (c.url && c.token && c.token !== tok && ((s.url && sameExec(c.url, s.url)) || (old && c.token === old))) { if (s.url) c.url = s.url; c.token = tok; await saveConfig(); }
+    await saveDb(cur()); return tok;
   },
   syncPreview: async () => Sh.localize(Sh.publicSheet(cur())),
   syncScript: async () => { const t = await (await fetch('gas/Code.gs')).text(); return t.replace('__TOKEN__', cur().settings.sync.token || ''); },

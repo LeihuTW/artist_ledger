@@ -34,7 +34,7 @@ function doPost(e) {
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
       if ((body.sheets || []).length) tidy_(ss, body.sheets[0].name);
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 14 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 15 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -77,7 +77,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 14, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 15, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -195,7 +195,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 14 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 15 };
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -373,6 +373,17 @@ function drive_(body) {
     var r3 = driveApi_('get', 'https://www.googleapis.com/drive/v3/files/' + f2.getId() + '?alt=media', { headers: { Range: 'bytes=' + from + '-' + (from + len - 1) } });
     if (r3.getResponseCode() >= 300) throw new Error('讀取失敗（' + r3.getResponseCode() + '）');
     return { ok: true, data: Utilities.base64Encode(r3.getContent()) };
+  }
+  if (a === 'driveTrash') { // 刪掉本機已經清掉的舊快照（只限備份資料夾 snapshots 裡 db-日期.json／dbc-日期.json）
+    var snapDir = folderFor_(['snapshots', 'x'], false), n = 0;
+    var names = [].concat(body.names || []);
+    for (var t = 0; snapDir && t < names.length && t < 500; t++) {
+      var nm = String(names[t]);
+      if (!/^dbc?-\d{4}-\d{2}-\d{2}\.json$/.test(nm)) continue;
+      var fi2 = snapDir.getFilesByName(nm);
+      while (fi2.hasNext()) { fi2.next().setTrashed(true); n++; }
+    }
+    return { ok: true, trashed: n };
   }
   throw new Error('不認得的動作');
 }

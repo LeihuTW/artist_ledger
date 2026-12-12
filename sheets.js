@@ -276,7 +276,7 @@ function explainSyncError(msg) {
     if (/：Google 暫時忙線/.test(m)) return R('Google 那邊暫時忙線。', '不用處理，工具會自動再試。資料都還在這台電腦裡，不會遺失。', true);
   }
   if (/getSheetByName|getRange|insertSheet|getUrl|of null|getActiveSpreadsheet/i.test(m)) return R('Apps Script 腳本沒有連到試算表：通常是在 script.google.com 另外建立了獨立的腳本，而不是從試算表的「擴充功能 › Apps Script」打開的。', '新版腳本會自動處理：到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存；在上方函式選單選「setupDriveBackup」按「執行」並允許權限（會自動建立一份「繪師委託帳本（同步）」試算表）；最後到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
-  if (/同步密碼|token/i.test(m)) return R('工具裡的同步密碼和 Apps Script 裡的不一樣（常見於重新複製過腳本、或換了一台電腦）。', '到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
+  if (/同步密碼|token/i.test(m)) return R('工具裡的同步密碼和 Apps Script 裡的不一樣（常見於按過「重新產生」、重新複製過腳本、或換了一台電腦）。', '到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。部署好之後，手機要重新貼一次電腦的新連線代碼（或重新掃描 QR code）。');
   if (/不是 JSON|exec|存取權|HTML|<!DOCTYPE/i.test(m)) return R('Google 回傳的是網頁而不是同步結果：網址不是 /exec 結尾、部署的存取權不是「所有人」，或 Google 暫時忙線。', '先等幾分鐘看會不會自己好；一直失敗的話，到 Apps Script 的「部署 › 管理部署作業」確認「誰可以存取：所有人」，並複製「網頁應用程式」網址貼回工具。');
   if (/lock|鎖|timed? ?out|逾時|timeout|同時|too many|Service invoked|頻繁|503|502|500|Internal|暫時|unavailable/i.test(m)) return R('Google 那邊暫時忙線，或電腦與手機同步剛好同時在寫同一份試算表。', '不用處理，工具會自動再試。資料都還在這台電腦裡，不會遺失。', true);
   if (/ENOTFOUND|ECONN|ETIMEDOUT|ERR_|network|網路|fetch|getaddrinfo|INTERNET/i.test(m)) return R('這台電腦現在連不上網路，或網路被防火牆擋住。', '網路恢復後會自動再試。資料都還在這台電腦裡，不會遺失。', true);
