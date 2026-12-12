@@ -24,7 +24,7 @@
     }
   ],
   "asar": {
-    "url": "https://github.com/LeihuTW/artist_ledger/raw/main/downloads/app-1.8.5.asar",
+    "url": "https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.5/app-1.8.5.asar",
     "sha256": "75e6983150029e6c49f5990f29d88800399f8584d256212dd659f6168a32f88b",
     "size": 19226242,
     "electron": "45.5.0"
