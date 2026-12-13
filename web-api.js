@@ -359,7 +359,7 @@ window.api = {
     // 網頁版用 CSS zoom；vh 不會跟著縮放，所以另外給 --vh 讓對話框高度正確
     const n = Number(f), el = document.documentElement, on = n && n !== 1;
     el.style.zoom = on ? String(n) : '';
-    if (on) el.style.setProperty('--vh', `calc(1vh / ${n})`); else el.style.removeProperty('--vh');
+    if (on) el.style.setProperty('--vh', `calc(${window.CSS && CSS.supports('height', '1dvh') ? '1dvh' : '1vh'} / ${n})`); else el.style.removeProperty('--vh');
   },
   // 還沒下載的圖片：先放「圖片在電腦上」的灰底小圖
   fileUrl: (rel) => st.urls.get(rel) || NO_IMG,
