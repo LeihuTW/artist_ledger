@@ -1,26 +1,30 @@
 {
-  "version": "1.8.6",
+  "version": "1.8.7",
   "date": "2026-12-13",
   "page": "https://github.com/LeihuTW/artist_ledger",
   "notes": [
-    "修正手機版用瀏覽器開啟時，編輯或新增委託等視窗底部的「存檔」「取消」按鈕被瀏覽器底部工具列擋住、按不到的問題；所有對話框都會跟著瀏覽器實際可見的高度調整"
+    "再修「同步密碼不正確」：如果電腦的連線設定還停在舊的網址＋舊密碼（重新部署時換了新網址），電腦會自動改用 Google 表格同步那一組（新網址＋新密碼），連線代碼和 QR code 也會跟著換成正確的。之前手機重貼了代碼還是密碼錯誤，多半是這個原因",
+    "更新後請在電腦「Google 表格同步」頁重新掃描 QR code 或複製新的連線代碼，到手機重新連線一次",
+    "「電腦與手機同步」區塊會顯示目前連到的網址結尾和同步密碼末四碼，電腦和手機兩邊對照一樣才能同步",
+    "手機版遇到同步密碼不正確時，也會自動試這支手機表格同步設定裡的網址與密碼",
+    "同步腳本不用更新（還沒更新到第 15 版的請照 1.8.5 的說明更新）"
   ],
   "files": [
     {
-      "name": "繪師委託帳本-安裝檔-1.8.6.exe",
-      "sha256": "70ed12a0c76b1c61d86670f15f1f73d02ad484e07303bb7baff4bbf1634df210",
-      "size": 103954458
+      "name": "繪師委託帳本-安裝檔-1.8.7.exe",
+      "sha256": "e9a865308d5cb31eaf18f38bf9f1ba20e4667beeb76a0721f44a7e5379869cd3",
+      "size": 103941947
     },
     {
-      "name": "繪師委託帳本-免安裝版-1.8.6.exe",
-      "sha256": "cf4ab923c7aafd41c9f7e4fddc50892489e5d2a7928ffffb9e117c5461add760",
-      "size": 103907116
+      "name": "繪師委託帳本-免安裝版-1.8.7.exe",
+      "sha256": "c18a4c4599f341bb86aabb2dbaae7fcffe9e6bbe09f1b1308ce9a37d1fe8cf22",
+      "size": 103921983
     }
   ],
   "asar": {
-    "url": "https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.6/app-1.8.6.asar",
-    "sha256": "b9970cfc13cb88c72a936d91906311bd7bbac7327ed8ff3789f3001682a81684",
-    "size": 19226461,
+    "url": "https://github.com/LeihuTW/artist_ledger/raw/main/downloads/app-1.8.7.asar",
+    "sha256": "6502e59fe63791efeec1f3e2030b6b8aa74425956aefc8ef6bd18994cec77488",
+    "size": 19227943,
     "electron": "45.5.0"
   }
 }
