@@ -1547,6 +1547,7 @@ function connectedPanel() {
   return `<section class="panel mt col">
     <div class="between"><h2>✓ 已連上你的 Google 試算表</h2><div class="row">${sm.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(sm.sheetUrl)}">開啟試算表 ↗</button>` : ''}<button class="btn pri" data-act="runCloud" ${eff.url && !S.cloudRunning ? '' : 'disabled'}>立即同步</button></div></div>
     <div class="sub">${status}</div>
+    ${eff.url && !PV() ? `<div class="sub">${escT('目前連到')}：<span class="mono">…${esc(String(Sheets.checkExecUrl(eff.url).url || eff.url).replace(/\/exec$/, '').slice(-8))}/exec</span>，${escT('同步密碼末四碼')}：<span class="mono">${esc(String(eff.token || '').slice(-4) || '—')}</span>${escT('（電腦和手機這兩個要一樣）')}</div>` : ''}
     ${m.error && /同步密碼/.test(m.error) && !S.cloudRunning ? cloudTokenHelp() : c.relinkAt && !WEB() ? `<div class="warnpanel" style="padding:10px 14px;line-height:1.7">${escT('這台電腦的同步密碼已經換新，連線代碼也跟著變了。手機或其他電腦如果顯示「同步密碼不正確」，請重新掃描下面的 QR code，或貼上新的連線代碼。')} <button class="btn sm" data-act="relinkOk">知道了</button></div>` : ''}
     <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。圖片不走同步：電腦版在「設定與備份」把「Google 雲端」加進備份位置後，手機會自動從雲端備份下載缺的圖片。</p>
     ${imgPanel()}

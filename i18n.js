@@ -2364,6 +2364,9 @@ const EN = {
 "已改用同一個同步網址": "Now using the same sync URL",
 "已產生新的同步密碼：記得重新複製腳本貼到 Apps Script 並部署新版本；手機要重新貼上新的連線代碼": "New sync password created: copy the script again, paste it into Apps Script and deploy a new version; then paste the new connection code on your phone",
 "如果這台電腦是用連線代碼接上的，可能是代碼裡的密碼舊了：請到設定同步的那台電腦複製新的連線代碼，在「Google 表格同步」頁重新貼上。": "If this computer was connected with a connection code, the password in that code may be old: copy the new connection code from the computer that set up sync and paste it again on the “Google Sheets sync” page.",
+"目前連到": "Connected to",
+"同步密碼末四碼": "sync password ends with",
+"（電腦和手機這兩個要一樣）": " (these must match on your computer and phone)",
 };
 const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WK_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

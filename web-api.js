@@ -127,6 +127,26 @@ async function casePost(url, body) {
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(String(url || ''))) throw new Error('共享個案網址不正確');
   try { return await postScript(url, body); } catch (e) { throw new Error('對方的共享個案網址沒有回應，可能已經停止分享'); }
 }
+// 腳本回「同步密碼不正確」：拿這支手機帳本表格同步設定裡的其他網址／密碼試試，腳本接受了才換掉連線設定
+async function cloudCall(b) {
+  const conf = cloudConf();
+  const post = async (url, token) => { const j = await postScript(url, Object.assign({ token }, b)); if (j.ok === false && j.error) throw new Error(j.error); return j; };
+  try { return await post(conf.url, conf.token); } catch (e) {
+    if (!/同步密碼/.test(e.message)) throw e;
+    const books = Object.values(st.dbs).map((d) => d.settings.sync).filter((x) => x.url && x.token);
+    const alts = [];
+    const add = (url, token) => { if (!(sameExec(url, conf.url) && token === conf.token) && !alts.some((a) => a.token === token && sameExec(a.url, url))) alts.push({ url, token }); };
+    books.filter((x) => sameExec(x.url, conf.url)).forEach((x) => add(conf.url, x.token));
+    books.filter((x) => !sameExec(x.url, conf.url)).forEach((x) => add(x.url, x.token));
+    for (const a of alts) {
+      let j; try { j = await post(a.url, a.token); } catch (e2) { continue; }
+      st.config.cloud.url = a.url; st.config.cloud.token = a.token; await saveConfig();
+      for (const d of followToken(a.url, a.token)) await saveDb(d);
+      return j;
+    }
+    throw e;
+  }
+}
 const myName = (db) => (db.settings.profile && db.settings.profile.nickname) || db.settings.artistName || '';
 const anyCaseWork = () => M.BOOKS.some((b) => Cloud.hasCaseWork(st.dbs[b]));
 async function runCloud(book) {
@@ -140,7 +160,7 @@ async function runCloud(book) {
   const sig = (d) => JSON.stringify(d.commissions) + JSON.stringify(d.clients.map((c) => [c.id, c.name, c.nickname]));
   const before = sig(db);
   try {
-    const call = async (b) => { const j = await postScript(conf.url, Object.assign({ token: conf.token }, b)); if (j.ok === false && j.error) throw new Error(j.error); return j; };
+    const call = cloudCall;
     const cr = await Cloud.syncCases(db, { call: conf.url ? call : null, post: casePost, myName: myName(db) });
     if (conf.url) { const r = await Cloud.syncBook(db, call); st.dbs[book] = r.db; result = Object.assign(r.result, { incoming: cr.incoming }); }
     else result = { ok: true, casesOnly: true, incoming: cr.incoming };
