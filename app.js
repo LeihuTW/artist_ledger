@@ -1614,7 +1614,7 @@ function vSettings() {
       <section class="panel col">
         <div class="between"><h2>進度階段</h2><button class="btn" data-act="addStage">＋ 新增階段</button></div>
         <p class="hint">${CLIENT() ? '可以改名、調整順序、增減。設為「已交付」的階段代表已經收到完稿，不會再跳交稿提醒。' : '可以改名、調整順序、增減。「公開分組」決定這個階段在公開排單上歸類為準備中、製作中或已交付；設為「已交付」的階段不會再跳死線提醒。'}</p>
-        ${set.stages.map((s, i) => `<div class="row" style="flex-wrap:nowrap">
+        ${set.stages.map((s, i) => `<div class="row strow" style="flex-wrap:nowrap">
           <span class="sub" style="width:22px">${i + 1}</span>
           <div class="stnm"><input type="text" value="${esc(s.name)}" data-chg="stageName" data-id="${s.id}" aria-label="階段名稱">${used(s.id) ? `<span class="stcnt">案件數量：${used(s.id)}</span>` : ''}</div>
           <select data-chg="stageGroup" data-id="${s.id}" aria-label="${esc(s.name)} 的公開分組" style="width:120px"><option value="prep"${s.group === 'prep' ? ' selected' : ''}>準備中</option><option value="work"${s.group === 'work' ? ' selected' : ''}>製作中</option><option value="done"${s.group === 'done' ? ' selected' : ''}>已交付</option></select>

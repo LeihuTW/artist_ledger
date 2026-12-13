@@ -540,6 +540,8 @@ body.privacy .arx img,body.privacy .arsh img{filter:blur(10px)}
 .stnm input{width:100%}
 .stnm:has(.stcnt) input{padding-right:118px}
 .stcnt{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--mute);opacity:.8;pointer-events:none;white-space:nowrap}
+/* 手機等窄螢幕：階段名稱自己一行，分組選單和按鈕排到下一行，名稱框才不會被擠成看不見 */
+@media (max-width:640px){.strow{flex-wrap:wrap!important;row-gap:6px}.strow .stnm{flex:1 1 calc(100% - 40px)}.strow select{flex:1 1 auto;width:auto!important;min-width:0}.stnm:has(.stcnt) input{padding-right:96px}}
 .dschips{display:flex;flex-wrap:wrap;gap:6px}
 .dschips .pill{height:30px;padding:0 12px}
 .dsall{display:flex;flex-direction:column;gap:10px;padding:10px 12px;background:var(--soft);border-radius:10px;margin:10px 0 4px}
