@@ -2480,13 +2480,14 @@ function vMyCard() {
   const p = myProfile(), role = CLIENT() ? 'client' : 'artist';
   const filled = !!(S.db.settings.profile && p.nickname);
   return `<div class="between"><h1>我的資料卡</h1><div class="row">
+    <button class="btn" data-act="cardPull" title="${CLIENT() ? '把繪師帳「我的資料卡」的內容帶進來' : '把委託者帳「我的資料卡」的內容帶進來'}">${CLIENT() ? '從繪師帳帶入' : '從委託者帳帶入'}</button>
     <button class="btn" data-act="cardEdit">${filled ? '編輯資料卡' : '開始填寫'}</button>
     <button class="btn" data-act="cardCopy" ${filled ? '' : 'disabled'}>複製名片代碼</button>
     <button class="btn pri" data-act="cardImage" ${filled ? '' : 'disabled'}>${WEB() ? '分享／下載圖片' : '下載圖片'}</button></div></div>
   <p class="hint">做一張${ROLE_NAME()}資料卡傳給對方，${CLIENT() ? '繪師' : '委託人'}一看就知道怎麼聯絡你${CLIENT() ? '' : '、接哪些委託'}。圖片可以貼到社群或私訊；對方如果也用繪師委託帳本，到名冊按「貼上名片代碼」就會直接建立一張資料卡。</p>
   ${filled ? cardCodePanel(p) : ''}
   <div class="warnpanel mt" style="padding:10px 14px;line-height:1.7">資料卡會給別人看，<b>不要放完整銀行帳號、地址或電話</b>。收款方式只寫名稱（例：郵局轉帳、VGen），帳號等成交後再私下給。</div>
-  <div class="mt cardprev-wrap">${filled ? (PV() ? '<div class="panel empty">隱私模式中不顯示資料卡預覽</div>' : `<div class="cardprev-box"><canvas id="cardprev" aria-label="資料卡預覽" role="img"></canvas></div>`) : '<div class="panel empty">還沒有填寫資料卡。按「開始填寫」，填好就能產生圖片和名片代碼。</div>'}</div>
+  <div class="mt cardprev-wrap">${filled ? (PV() ? '<div class="panel empty">隱私模式中不顯示資料卡預覽</div>' : `<div class="cardprev-box"><canvas id="cardprev" aria-label="資料卡預覽" role="img"></canvas></div>`) : `<div class="panel empty">還沒有填寫資料卡。按「開始填寫」，填好就能產生圖片和名片代碼。<br>${CLIENT() ? '繪師帳' : '委託者帳'}已經填過的話，可以按「${CLIENT() ? '從繪師帳帶入' : '從委託者帳帶入'}」直接帶過來。</div>`}</div>
   ${filled ? ocPanel() : ''}
   ${filled && CLIENT() ? recsPanel() : ''}
   <section class="panel col mt">
@@ -2527,6 +2528,76 @@ function cardFonts(p) {
     const text = JSON.stringify(p) + '繪師委託帳本・用 App 的「貼上名片代碼」可直接加入名冊接的委託風格聯繫方式社群排單與價目收款方式委託須知回覆時段資料卡開放接單…#';
     return Promise.race([document.fonts.load('30px "Huninn"', text), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   } catch (e) { return Promise.resolve(); }
+}
+// ───────── 繪師帳／委託者帳的資料卡互相帶入 ─────────
+// 兩本帳的附件資料夾共用，頭像和設定圖直接沿用同一個檔案；排單、價目、收款方式、TAG 這些只有繪師帳有的欄位不帶
+const PULL_ITEMS = [
+  ['avatar', '頭像'], ['nickname', '顯示名稱'], ['intro', '一句話介紹'], ['contacts', '聯繫方式'],
+  ['socials', '社群連結'], ['replyTime', '回覆時段'], ['oc', ''], ['look', '網頁樣式和底色']
+];
+function pullHas(p, k) {
+  if (k === 'avatar') return !!(p.avatar && p.avatar.file);
+  if (k === 'contacts' || k === 'socials') return (p[k] || []).length > 0;
+  if (k === 'oc') return OcPage.cleanSets(p.oc).length > 0;
+  if (k === 'look') return !!(p.ocStyle || p.ocBg);
+  return !!String(p[k] || '').trim();
+}
+function pullShow(p, k) {
+  if (k === 'contacts') return p.contacts.map((c) => `${c.type}：${c.value}`).join('、');
+  if (k === 'socials') return p.socials.map((x) => x.platform || x.url).join('、');
+  if (k === 'oc') return OcPage.cleanSets(p.oc).map((x) => x.name || '（未命名）').join('、');
+  return String(p[k] || '');
+}
+// 把另一本帳的欄位合進目前這本：文字和頭像直接取代；聯繫方式、社群連結、設定只加還沒有的
+function pullMerge(cur, src, keys) {
+  const out = JSON.parse(JSON.stringify(cur || {}));
+  for (const k of keys) {
+    if (k === 'avatar') out.avatar = JSON.parse(JSON.stringify(src.avatar));
+    else if (k === 'contacts') { out.contacts = out.contacts || []; for (const c of src.contacts) if (!out.contacts.some((x) => x.type === c.type && x.value === c.value)) out.contacts.push({ type: c.type, value: c.value }); }
+    else if (k === 'socials') { out.socials = out.socials || []; for (const x of src.socials) if (!out.socials.some((y) => y.url === x.url)) out.socials.push({ platform: x.platform, url: x.url }); }
+    else if (k === 'oc') {
+      const have = OcPage.cleanSets(out.oc), names = new Set(have.map((x) => x.name).filter(Boolean));
+      for (const set of OcPage.cleanSets(src.oc)) { if (have.length >= OC_MAX) break; if (set.name && names.has(set.name)) continue; have.push(Object.assign(JSON.parse(JSON.stringify(set)), { id: OcPage.emptySet().id })); }
+      out.oc = have;
+    } else if (k === 'look') { if (src.ocStyle) out.ocStyle = src.ocStyle; if (src.ocBg) out.ocBg = src.ocBg; }
+    else out[k] = src[k];
+  }
+  return out;
+}
+async function formCardPull() {
+  const fromWho = CLIENT() ? '繪師帳' : '委託者帳';
+  let r = null; try { r = api.otherProfile ? await api.otherProfile() : null; } catch (e) { r = null; }
+  const raw = r && (r.profile || (r.book === 'artist' && r.artistName ? { nickname: r.artistName } : null));
+  const src = raw ? Object.assign(Card.emptyProfile(), raw) : null;
+  const items = src ? PULL_ITEMS.filter(([k]) => pullHas(src, k)) : [];
+  if (!items.length) { toast(CLIENT() ? '繪師帳的「我的資料卡」還沒有填寫，沒有東西可以帶入' : '委託者帳的「我的資料卡」還沒有填寫，沒有東西可以帶入', 5000); return; }
+  const cur = myProfile(), filled = !!(S.db.settings.profile && cur.nickname);
+  const ocLabel = r.book === 'artist' ? '作品集（會變成這裡的設定）' : '我的設定（會變成這裡的作品集分類）';
+  const row = ([k, label]) => {
+    const on = k !== 'oc' && k !== 'look' && (!filled || !pullHas(cur, k) || k === 'contacts' || k === 'socials');
+    const st = OcPage.STYLES.find((x) => x.id === src.ocStyle), bg = OcPage.okHex(src.ocBg);
+    const show = k === 'avatar' ? `<img class="pull-av" src="${imgUrl(src.avatar.file)}" alt="">`
+      : k === 'look' ? `<span class="sub">${st ? st.name : ''}${bg ? `<i class="pull-bg" style="background:${bg}"></i>` : ''}</span>`
+        : `<span class="sub">${esc(pullShow(src, k).slice(0, 120))}</span>`;
+    return `<label class="chk pull-row"><input type="checkbox" name="k" value="${k}" ${on ? 'checked' : ''}> <b>${k === 'oc' ? ocLabel : label}</b>${PV() && k !== 'avatar' ? '' : show}</label>`;
+  };
+  openModal(`<h2>從${fromWho}帶入資料卡</h2>
+  <form class="col mt">
+    <p class="hint" style="margin:0">勾選要帶過來的項目。${filled ? '文字和頭像會取代這裡原本的；聯繫方式、社群連結和設定只會加上這裡還沒有的。' : ''}只有繪師才有的接單狀態、排單與價目、收款方式、委託須知和 TAG 不會帶。</p>
+    <div class="col pull-list">${items.map(row).join('')}</div>
+    <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">帶入</button></div>
+  </form>`, {
+    onSubmit: async (fd) => {
+      const keys = fd.getAll('k'); if (!keys.length) { toast('請至少勾選一項'); return false; }
+      const base = S.db.settings.profile || myProfile();
+      const next = pullMerge(base, src, keys);
+      if (!String(next.nickname || '').trim()) { toast('還沒有顯示名稱：請一起勾選「顯示名稱」，或先自己填好'); return false; }
+      S.db.settings.profile = next;
+      S.modal = null;
+      await commit(CLIENT() ? '已從繪師帳帶入資料卡' : '已從委託者帳帶入資料卡');
+      if (next.ocUrl) ocAutoPublish();
+    }
+  });
 }
 // ───────── 推薦繪師（委託者的資料卡／設定網頁）─────────
 const REC_MAX = 5;
@@ -4318,6 +4389,7 @@ const A = {
   openClient: (el) => go(`#/client/${el.dataset.id}`),
   zoom: (el) => { try { localStorage.setItem('al-zoom', el.dataset.v); } catch (e) { /* 忽略 */ } applyZoom(); render(); },
   cardEdit: () => formMyCard(),
+  cardPull: () => formCardPull(),
   ocStyle: async (el) => { S.db.settings.profile = Object.assign({}, S.db.settings.profile, { ocStyle: el.dataset.v }); await commit(); },
   ocPreview: () => ocPreviewModal(),
   ocArrange: () => ocArrange(),

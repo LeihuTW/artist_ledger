@@ -359,6 +359,10 @@ window.api = {
   onBackupState: (fn) => st.listeners.backup.push(fn),
   onSyncState: (fn) => st.listeners.sync.push(fn),
   switchBook: async (b) => { await ready; if (M.BOOKS.includes(b)) { st.config.book = b; await saveConfig(); } return JSON.parse(JSON.stringify(cur())); },
+  otherProfile: async () => {
+    await ready; const b = st.config.book === 'client' ? 'artist' : 'client', d = st.dbs[b]; if (!d) return null;
+    return JSON.parse(JSON.stringify({ book: b, profile: d.settings.profile || null, artistName: d.settings.artistName || '' }));
+  },
   runCloud: () => runCloudAll(),
   cloudGet: async () => { await ready; return cloudInfo(); },
   cloudSet: async (c) => {

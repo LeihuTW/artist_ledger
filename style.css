@@ -564,3 +564,9 @@ body.privacy .arx img,body.privacy .arsh img{filter:blur(10px)}
 .charcard .noimg{cursor:default}
 .charbody{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
 body.privacy .charcard .img img,body.privacy .charopt img{filter:blur(14px)}
+/* 從另一本帳帶入資料卡 */
+.pull-list { gap: 6px; }
+.pull-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line, #ddd); border-radius: 10px; }
+.pull-row .sub { flex-basis: 100%; margin-left: 26px; overflow-wrap: anywhere; }
+.pull-av { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+.pull-bg { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line4); vertical-align: -2px; margin-left: 6px; }
