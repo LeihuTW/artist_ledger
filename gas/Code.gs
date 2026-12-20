@@ -34,7 +34,7 @@ function doPost(e) {
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
       if ((body.sheets || []).length) tidy_(ss, body.sheets[0].name);
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 15 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 16 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -46,7 +46,7 @@ function doGet(e) {
   if (key) return casePage_(String(key));
   if (e && e.parameter && e.parameter.oc) return ocServe_(String(e.parameter.oc) === '2' ? 'artist' : '', !!e.parameter.raw);
   var ws = ss_().getSheetByName(PAGE_SHEET);
-  var html = '<p style="font-family:sans-serif;padding:40px;text-align:center">排單頁還沒有建立，請在繪師委託帳本按一次「立即同步」。</p>';
+  var html = pendingPage_('排單頁還沒有建立，請在繪師委託帳本按一次「立即同步」。', '排单页还没有建立，请在绘师委托账本按一次“立即同步”。', 'The queue page isn’t set up yet. Press “Sync now” in ArtistLedger once.', '受付表ページはまだ作成されていません。絵師依頼帳で「今すぐ同期」を一度押してください。');
   var title = '委託排單';
   if (ws && ws.getLastRow() > 1) {
     title = ws.getRange(1, 1).getValue() || title;
@@ -77,7 +77,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 15, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 16, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -195,7 +195,7 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 15 };
+  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 16 };
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -223,6 +223,63 @@ function caseReply_(key, id, name, text) {
 // 網頁上的留言表單呼叫這個（google.script.run）
 function webReply(key, name, text) { return caseReply_(key, 'w' + Utilities.getUuid().replace(/-/g, ''), name, text); }
 
+// ── 共享個案網頁的四種語言（預設是分享的人的介面語言，訪客可以在右下角換；選的語言記在這台裝置） ──
+var PAGE_LANGS = ['zh', 'zh-CN', 'en', 'ja'], PAGE_HTML_LANGS = ['zh-Hant-TW', 'zh-Hans-CN', 'en', 'ja'], PAGE_LANG_NAMES = ['繁體中文', '简体中文', 'English', '日本語'];
+var CASE_TX = {
+  "找不到這個個案": ["找不到这个个案", "Case not found", "この案件が見つかりません"],
+  "分享的人可能已經停止分享，或網址不完整。": ["分享的人可能已经停止分享，或网址不完整。", "The owner may have stopped sharing it, or the link is incomplete.", "共有をやめたか、URL が不完全な可能性があります。"],
+  "共享個案": ["共享个案", "Shared case", "共有案件"],
+  "共享的委託": ["共享的委托", "Shared commission", "共有された依頼"],
+  "已結案": ["已结案", "Closed", "完了"],
+  "目前進度：": ["目前进度：", "Current stage: ", "現在の進行状況："],
+  "｜交稿日 ": ["｜交稿日 ", " | Due ", "｜納期 "],
+  "金額 ": ["金额 ", "Amount ", "金額 "],
+  "｜已付 ": ["｜已付 ", " | Paid ", "｜支払済み "],
+  "階段日期": ["阶段日期", "Stage dates", "段階の日付"],
+  "備註": ["备注", "Notes", "メモ"],
+  "對話": ["对话", "Messages", "メッセージ"],
+  "你": ["你", "You", "あなた"],
+  "還沒有訊息。": ["还没有消息。", "No messages yet.", "まだメッセージはありません。"],
+  "你的名字": ["你的名字", "Your name", "お名前"],
+  "送出留言": ["送出留言", "Send message", "メッセージを送信"],
+  "繪師委託帳本・共享個案頁　留言會在對方下次同步時收到": ["绘师委托账本・共享个案页　留言会在对方下次同步时收到", "ArtistLedger · Shared case page   Messages are delivered the next time the owner syncs", "絵師依頼帳・共有案件ページ　メッセージは相手が次に同期したときに届きます"],
+  "送出中…": ["送出中…", "Sending…", "送信中…"],
+  "已送出，對方下次同步時就會收到。重新整理頁面就能看到。": ["已送出，对方下次同步时就会收到。重新整理页面就能看到。", "Sent. The owner will get it on their next sync. Reload the page to see it.", "送信しました。相手が次に同期したときに届きます。ページを再読み込みすると表示されます。"],
+  "送出失敗": ["送出失败", "Failed to send", "送信できませんでした"],
+  "送出失敗，請稍後再試": ["送出失败，请稍后再试", "Failed to send. Please try again later.", "送信できませんでした。しばらくしてからもう一度お試しください。"],
+  "留言是空的": ["留言是空的", "The message is empty", "メッセージが空です"],
+  "這個個案已經停止分享": ["这个个案已经停止分享", "This case is no longer shared", "この案件は共有が終了しました"],
+  "這一單的留言已經太多了，請改用其他方式聯絡": ["这一单的留言已经太多了，请改用其他方式联络", "This case has too many messages. Please contact the owner another way.", "この案件はメッセージが多すぎます。別の方法で連絡してください。"]
+};
+function pageCtx_(lang) { var i = PAGE_LANGS.indexOf(String(lang || '')); return { def: i < 0 ? 0 : i, T: [], A: [], S: {} }; }
+function txs_(zh) { return [zh].concat(CASE_TX[zh] || [zh, zh, zh]); }
+// 四種語言的 HTML（已跳脫）放進一個 span
+function lt_(cx, arr) { cx.T.push(arr); return '<span data-al="' + (cx.T.length - 1) + '">' + arr[cx.def] + '</span>'; }
+function t_(cx, zh) { return lt_(cx, txs_(zh).map(h_)); }
+// 屬性（placeholder 等）四種語言
+function la_(cx, name, arr) { cx.A.push(arr); return ' ' + name + '="' + h_(arr[cx.def]) + '" data-ala="' + name + ':' + (cx.A.length - 1) + '"'; }
+function pageRt_(cx, title) {
+  Object.keys(CASE_TX).forEach(function (k) { cx.S[k] = txs_(k); });
+  var j = function (v) { return JSON.stringify(v).replace(/</g, '\\u003c'); };
+  return '<script>(function(){var T=' + j(cx.T) + ',A=' + j(cx.A) + ',S=' + j(cx.S) + ',H=' + j(PAGE_HTML_LANGS) + ',D=' + cx.def + ',c=D,K="al-page-lang";'
+    + 'try{var v=localStorage.getItem(K);if(v!==null&&H[+v])c=+v;}catch(e){}'
+    + 'window.ALT=function(s){var r=S[s];return r?r[c]:s;};'
+    + 'function ap(n){c=n;document.documentElement.lang=H[n];var i,e,q=document.querySelectorAll("[data-al]");for(i=0;i<q.length;i++){e=q[i];e.innerHTML=T[+e.getAttribute("data-al")][n];}'
+    + 'q=document.querySelectorAll("[data-ala]");for(i=0;i<q.length;i++){e=q[i];e.getAttribute("data-ala").split(" ").forEach(function(p){var x=p.split(":");e.setAttribute(x[0],A[+x[1]][n]);});}'
+    + 'var s=document.getElementById("al-lang");if(s)s.value=String(n);}'
+    + 'window.ALSET=function(n){n=+n;try{localStorage.setItem(K,String(n));}catch(e){}ap(n);};'
+    + 'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",function(){ap(c);});else ap(c);})();</script>'
+    + '<style>.al-lang{position:fixed;right:12px;bottom:12px;z-index:1000;display:flex;align-items:center;gap:4px;padding:4px 6px 4px 10px;border-radius:999px;background:rgba(255,255,255,.94);color:#333;border:1px solid rgba(0,0,0,.14);box-shadow:0 2px 10px rgba(0,0,0,.12);font:13px/1.2 system-ui,sans-serif}.al-lang select{border:0;background:transparent;color:inherit;font:inherit;padding:2px;margin:0;width:auto;cursor:pointer}</style>';
+}
+function pagePick_(cx) {
+  return '<div class="al-lang"><span aria-hidden="true">🌐</span><select id="al-lang" aria-label="Language / 語言" onchange="ALSET(this.value)">'
+    + PAGE_LANG_NAMES.map(function (n, i) { return '<option value="' + i + '"' + (i === cx.def ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div>';
+}
+// 還沒建立的網頁：四種語言一起列出來
+function pendingPage_(zh, cn, en, ja) {
+  return '<div style="font-family:sans-serif;padding:40px 20px;text-align:center;line-height:1.9;color:#333">' + [zh, cn, en, ja].map(function (x) { return '<p style="margin:0 0 6px">' + h_(x) + '</p>'; }).join('') + '</div>';
+}
+
 function h_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function casePage_(key) {
   var d = findCase_(key);
@@ -234,31 +291,33 @@ function casePage_(key) {
     + '.msg{margin:10px 0;max-width:85%}.msg .b{padding:9px 13px;border-radius:14px;background:#F1EEE7;white-space:pre-wrap;word-break:break-word}.msg.me{margin-left:auto}.msg.me .b{background:#2A6B60;color:#fff}.msg .n{font-size:12px;color:#8A918D;margin:0 4px 2px}'
     + 'textarea,input{width:100%;box-sizing:border-box;font:inherit;padding:9px 12px;border:1px solid #D5D0C4;border-radius:10px;margin-top:6px}button{margin-top:10px;font:inherit;background:#1E3F3B;color:#fff;border:0;border-radius:10px;padding:10px 20px}'
     + '.foot{margin-top:24px;text-align:center;font-size:12px;color:#8A918D}</style>';
-  if (!d) return HtmlService.createHtmlOutput(css + '<div class="wrap"><div class="card"><h1>找不到這個個案</h1><p class="sub">分享的人可能已經停止分享，或網址不完整。</p></div></div>').setTitle('共享個案').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  if (!d) { var nx = pageCtx_(''); return HtmlService.createHtmlOutput(pageRt_(nx) + css + '<div class="wrap"><div class="card"><h1>' + t_(nx, '找不到這個個案') + '</h1><p class="sub">' + t_(nx, '分享的人可能已經停止分享，或網址不完整。') + '</p></div></div>' + pagePick_(nx)).setTitle('共享個案 · Shared case').addMetaTag('viewport', 'width=device-width, initial-scale=1'); }
+  var cx = pageCtx_(d.lang), ow = h_(d.owner || '');
   var stages = d.stages || [], idx = Number(d.stage) || 0;
-  var html = css + '<div class="wrap"><div class="card"><div class="sub">' + h_(d.owner ? d.owner + ' 分享的委託' : '共享的委託') + (d.code ? '｜' + h_(d.code) : '') + '</div><h1>' + h_(d.title) + '</h1>';
+  var html = '';
+  html += css + '<div class="wrap"><div class="card"><div class="sub">' + (d.owner ? lt_(cx, [ow + ' 分享的委託', ow + ' 分享的委托', 'Commission shared by ' + ow, ow + ' さんが共有した依頼']) : t_(cx, '共享的委託')) + (d.code ? '｜' + h_(d.code) : '') + '</div><h1>' + h_(d.title) + '</h1>';
   html += '<div class="bar">' + stages.map(function (s, i) { return '<i class="' + (i <= idx ? 'on' : '') + '"></i>'; }).join('') + '</div>';
   html += '<div class="st">' + stages.map(function (s, i) { return '<span class="' + (i === idx ? 'on' : '') + '">' + h_(s) + '</span>'; }).join('') + '</div>';
-  html += '<p class="sub" style="margin:10px 0 0">' + (d.closed ? '已結案' : '目前進度：' + h_(stages[idx] || '')) + (d.deadline ? '｜交稿日 ' + h_(d.deadline) : '') + '</p>';
-  if (d.pay) html += '<p class="sub" style="margin:4px 0 0">金額 ' + h_(d.pay.currency) + ' ' + Number(d.pay.price).toLocaleString() + '｜已付 ' + h_(d.pay.currency) + ' ' + Number(d.pay.paid).toLocaleString() + '</p>';
+  html += '<p class="sub" style="margin:10px 0 0">' + (d.closed ? t_(cx, '已結案') : t_(cx, '目前進度：') + h_(stages[idx] || '')) + (d.deadline ? t_(cx, '｜交稿日 ') + h_(d.deadline) : '') + '</p>';
+  if (d.pay) html += '<p class="sub" style="margin:4px 0 0">' + t_(cx, '金額 ') + h_(d.pay.currency) + ' ' + Number(d.pay.price).toLocaleString() + t_(cx, '｜已付 ') + h_(d.pay.currency) + ' ' + Number(d.pay.paid).toLocaleString() + '</p>';
   html += '</div>';
-  if (d.milestones && d.milestones.length) html += '<div class="card"><h2>階段日期</h2>' + d.milestones.map(function (m) { return '<div class="ms' + (m.done ? ' done' : '') + '"><span>' + h_(m.name) + '</span><span>' + h_(m.date) + '</span></div>'; }).join('') + '</div>';
-  if (d.note) html += '<div class="card"><h2>備註</h2><div style="white-space:pre-wrap">' + h_(d.note) + '</div></div>';
+  if (d.milestones && d.milestones.length) html += '<div class="card"><h2>' + t_(cx, '階段日期') + '</h2>' + d.milestones.map(function (m) { return '<div class="ms' + (m.done ? ' done' : '') + '"><span>' + h_(m.name) + '</span><span>' + h_(m.date) + '</span></div>'; }).join('') + '</div>';
+  if (d.note) html += '<div class="card"><h2>' + t_(cx, '備註') + '</h2><div style="white-space:pre-wrap">' + h_(d.note) + '</div></div>';
   var seen = {}, msgs = [];
   (d.thread || []).forEach(function (m) { seen[m.id] = 1; msgs.push(m); });
   (repliesFor_([key])[key] || []).forEach(function (m) { if (!seen[m.id]) { m.who = 'guest'; msgs.push(m); } });
   msgs.sort(function (a, b) { return String(a.at) < String(b.at) ? -1 : 1; });
-  html += '<div class="card"><h2>對話</h2>' + (msgs.length ? msgs.map(function (m) {
-    return '<div class="msg' + (m.who === 'owner' ? '' : ' me') + '"><div class="n">' + h_(m.name || (m.who === 'owner' ? d.owner : '你')) + '・' + h_(String(m.at || '').slice(0, 16).replace('T', ' ')) + '</div><div class="b">' + h_(m.text) + '</div></div>';
-  }).join('') : '<p class="sub">還沒有訊息。</p>');
-  html += '<form id="f"><input id="nm" maxlength="40" placeholder="你的名字"><textarea id="tx" rows="3" maxlength="1000" placeholder="留言給' + h_(d.owner || '對方') + '" required></textarea><button id="bt">送出留言</button><p id="msg" class="sub"></p></form></div>';
-  html += '<div class="foot">繪師委託帳本・共享個案頁　留言會在對方下次同步時收到</div></div>';
+  html += '<div class="card"><h2>' + t_(cx, '對話') + '</h2>' + (msgs.length ? msgs.map(function (m) {
+    return '<div class="msg' + (m.who === 'owner' ? '' : ' me') + '"><div class="n">' + (m.name ? h_(m.name) : m.who === 'owner' ? ow : t_(cx, '你')) + '・' + h_(String(m.at || '').slice(0, 16).replace('T', ' ')) + '</div><div class="b">' + h_(m.text) + '</div></div>';
+  }).join('') : '<p class="sub">' + t_(cx, '還沒有訊息。') + '</p>');
+  html += '<form id="f"><input id="nm" maxlength="40"' + la_(cx, 'placeholder', txs_('你的名字')) + '><textarea id="tx" rows="3" maxlength="1000"' + la_(cx, 'placeholder', d.owner ? ['留言給' + d.owner, '留言给' + d.owner, 'Message to ' + d.owner, d.owner + ' さんへのメッセージ'] : ['留言給對方', '留言给对方', 'Write a message', 'メッセージを書く']) + ' required></textarea><button id="bt">' + t_(cx, '送出留言') + '</button><p id="msg" class="sub"></p></form></div>';
+  html += '<div class="foot">' + t_(cx, '繪師委託帳本・共享個案頁　留言會在對方下次同步時收到') + '</div></div>' + pagePick_(cx);
   html += '<script>var K=' + JSON.stringify(key) + ';try{document.getElementById("nm").value=localStorage.getItem("al-name")||""}catch(e){}'
     + 'document.getElementById("f").onsubmit=function(ev){ev.preventDefault();var n=document.getElementById("nm").value,t=document.getElementById("tx").value.trim();if(!t)return;'
-    + 'try{localStorage.setItem("al-name",n)}catch(e){}document.getElementById("bt").disabled=true;document.getElementById("msg").textContent="送出中…";'
-    + 'google.script.run.withSuccessHandler(function(r){if(r&&r.ok){document.getElementById("tx").value="";document.getElementById("msg").textContent="已送出，對方下次同步時就會收到。重新整理頁面就能看到。"}else{document.getElementById("msg").textContent=(r&&r.error)||"送出失敗"}document.getElementById("bt").disabled=false})'
-    + '.withFailureHandler(function(){document.getElementById("msg").textContent="送出失敗，請稍後再試";document.getElementById("bt").disabled=false}).webReply(K,n,t)};</script>';
-  return HtmlService.createHtmlOutput(html).setTitle(d.title ? d.title + '｜共享個案' : '共享個案').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+    + 'try{localStorage.setItem("al-name",n)}catch(e){}document.getElementById("bt").disabled=true;document.getElementById("msg").textContent=ALT("送出中…");'
+    + 'google.script.run.withSuccessHandler(function(r){if(r&&r.ok){document.getElementById("tx").value="";document.getElementById("msg").textContent=ALT("已送出，對方下次同步時就會收到。重新整理頁面就能看到。")}else{document.getElementById("msg").textContent=ALT((r&&r.error)||"送出失敗")}document.getElementById("bt").disabled=false})'
+    + '.withFailureHandler(function(){document.getElementById("msg").textContent=ALT("送出失敗，請稍後再試");document.getElementById("bt").disabled=false}).webReply(K,n,t)};</script>';
+  return HtmlService.createHtmlOutput(pageRt_(cx) + html).setTitle(d.title ? d.title + '｜' + txs_('共享個案')[cx.def] : txs_('共享個案')[cx.def]).addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 
@@ -498,7 +557,7 @@ function ocServe_(slot, raw) {
     if (!ws || ws.getLastRow() < 2) return out_({ ok: false, error: '網頁還沒有發布' });
     return out_({ ok: true, html: ws.getRange(2, 1, ws.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }).join('') });
   }
-  var html = '<p style="font-family:sans-serif;padding:40px;text-align:center">設定網頁還沒有發布。</p>', title = '我的設定';
+  var html = pendingPage_('網頁還沒有發布。', '网页还没有发布。', 'This page hasn’t been published yet.', 'このページはまだ公開されていません。'), title = '我的設定';
   if (ws && ws.getLastRow() > 1) {
     title = ws.getRange(1, 1).getValue() || title;
     html = ws.getRange(2, 1, ws.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }).join('');

@@ -61,14 +61,10 @@ function maskName(s) {
 const P0 = '\uE000', P1 = '\uE001';
 const esc0 = (v) => String(v ?? '').replace(/[&<>"'\uE000\uE001]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\uE000': '', '\uE001': '' }[c]));
 const esc = (v) => P0 + esc0(v) + P1;
+// 固定文字換成目前介面語言，並放進四種語言讓訪客在網頁右下角切換
 function finalize(html) {
-  if (!I18N || !I18N.on()) return html.replace(/[\uE000\uE001]/g, '');
-  const out = html.split(P0).map((part, i) => {
-    if (!i) return I18N.mark(part);
-    const j = part.indexOf(P1);
-    return j < 0 ? part : part.slice(0, j) + I18N.mark(part.slice(j + 1));
-  }).join('');
-  return I18N.finish(out).replace('<html lang="zh-Hant-TW">', '<html lang="en">');
+  if (I18N && I18N.pageSwitch) return I18N.pageSwitch(html);
+  return html.replace(/[\uE000\uE001]/g, '');
 }
 const md = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(d || ''); return m ? `${Number(m[1])}/${Number(m[2])}` : ''; };
 
@@ -83,16 +79,18 @@ function bar(d, it) {
 }
 
 function card(d, it) {
-  const due = it.group === 'done' ? (it.due ? `${md(it.due)} 交付` : '') : (it.due ? `預計 ${md(it.due)}` : '時間未定');
+  const due = it.group === 'done' ? (it.due ? `${esc(md(it.due))} 交付` : '') : (it.due ? `預計 ${esc(md(it.due))}` : '時間未定');
   return `<li class="card g-${it.group}">
     <div class="who"><b>${it.anon ? esc0(it.who) : esc(it.who)}</b><span>${esc(it.item)}</span></div>
     ${bar(d, it)}
-    <div class="meta"><span class="st">${it.delivered ? esc0(it.stage) : esc(it.stage)}</span><span>${esc0(due)}</span></div>
+    <div class="meta"><span class="st">${it.delivered ? esc0(it.stage) : esc(it.stage)}</span><span>${due}</span></div>
     ${it.note ? `<p class="note">${esc(it.note)}</p>` : ''}
   </li>`;
 }
 
 function renderHtml(d) {
+  // 沒填名字時的「繪師」、預設接單狀態是程式給的字，切換語言時要跟著換
+  const an = d.artist === '繪師' ? '繪師' : esc(d.artist);
   const hint = { work: '以下委託同時進行中，不代表先後順序', prep: '確認內容、報價或等待開工', done: `最近交付的委託` };
   const list = ['work', 'prep', 'done'].map((g) => {
     const its = d.items.filter((x) => x.group === g);
@@ -105,7 +103,7 @@ function renderHtml(d) {
   }).join('')}</div>`;
   return `<!doctype html>
 <html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(d.artist)} 的委託排單</title>
+<title>${an} 的委託排單</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#F6F4EF;color:#1F1D1A;font-family:"Noto Sans TC","Microsoft JhengHei","PingFang TC","Heiti TC",system-ui,sans-serif;line-height:1.5}
 .wrap{max-width:1160px;margin:0 auto;padding:40px 20px 56px}
@@ -147,8 +145,8 @@ footer{margin-top:28px;padding-top:16px;border-top:1px solid #DDD8CE;display:fle
 @media(max-width:560px){.wrap{padding:28px 14px 40px}.stats b{font-size:22px}}
 </style></head>
 <body><div class="wrap">
-<header><div><div class="eyebrow">COMMISSION QUEUE</div><h1>${esc(d.artist)} 的委託排單</h1><div class="upd">最後更新：${esc(d.updated)}</div></div>
-${d.status ? `<div class="status">${esc(d.status)}</div>` : ''}</header>
+<header><div><div class="eyebrow">COMMISSION QUEUE</div><h1>${an} 的委託排單</h1><div class="upd">最後更新：${esc(d.updated)}</div></div>
+${d.status ? `<div class="status">${d.status === '接單中' ? '接單中' : esc(d.status)}</div>` : ''}</header>
 <div class="stats"><div>製作中<b>${d.counts.work}</b></div><div>準備中<b>${d.counts.prep}</b></div><div>近期已交付<b>${d.counts.done}</b></div></div>
 ${d.note ? `<div class="note-top">${esc(d.note)}</div>` : ''}
 <div class="tabs" role="group" aria-label="檢視方式"><button type="button" data-v="list" aria-pressed="${d.view === 'list'}">清單</button><button type="button" data-v="board" aria-pressed="${d.view === 'board'}">看板</button></div>

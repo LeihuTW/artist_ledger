@@ -41,7 +41,7 @@ const CLIENT_PAY_SOURCES = ['直接轉帳', 'Skeb', 'VGen', 'Pixiv Request', '�
 const CLIENT_TERMS = [
   ['委託人同意完稿後放作品集', '同意繪師把完稿放作品集'], ['委託人已同意', '已同意'],
   ['註解／委託人回饋（這一版改了什麼）', '註解／我的回饋（這一版要改什麼）'], ['（交付給委託人的版本）', '（繪師交給你的完稿）'],
-  ['委託人的角色設定圖在', '這位繪師的參考資料在'], ['修改過程圖面紀錄', '繪師傳來的圖（修改過程）'],
+  ['委託人的角色設定圖在', '這位繪師的參考資料在'], ['委託人回傳的註記圖', '我回傳的註記圖'], ['修改過程圖面紀錄', '繪師傳來的圖（修改過程）'],
   ['記得和委託人確認加價', '繪師可能會另外收費'], ['付款人／後五碼', '付到繪師帳戶'],
   ['記錄錢收到哪裡，方便對帳。', '記錄錢從哪個帳戶付出，方便對帳。'], ['委託人提供', '我提供'],
   ['依接單日（新到舊）', '依下單日（新到舊）'], ['搜尋委託人、暱稱、編號、項目', '搜尋繪師、編號、項目'],
@@ -179,7 +179,9 @@ function normClient(c) {
     // 委託記錄（委託者帳）：自己記的委託時間、項目、費用、圖面（原檔保存）
     records: arr(c.records).filter((r) => r && typeof r === 'object').map((r) => Object.assign({ id: '', date: '', title: '', fee: 0, note: '', files: [] }, r, { files: arr(r && r.files) })),
     // 角色設定（繪師帳）：委託人的角色，每個有名稱、參考圖、備註；委託時選這次畫哪個
-    chars: normChars(c.chars)
+    chars: normChars(c.chars),
+    // 這位繪師的進度流程（委託者帳）：階段順序、不用的階段
+    flow: normFlow(c.flow)
   });
 }
 // 角色設定清單：[{ id, name, image: { file, name } | null, notes }]
@@ -239,7 +241,7 @@ function normCommission(c, s) {
     publicMode: ['nick', 'anon', 'hidden'].includes(c.publicMode) ? c.publicMode : 'nick',
     milestones: arr(c.milestones),
     payments: arr(c.payments).map((p) => Object.assign({ source: '', account: '', payer: '', note: '', extra: false }, p)),
-    revisions: arr(c.revisions),
+    revisions: arr(c.revisions).map(normRevision),
     refs: arr(c.refs), refItems: arr(c.refItems), finals: arr(c.finals), sourceFiles: arr(c.sourceFiles), thread: arr(c.thread),
     collab: arr(c.collab),
     chars: normCharRefs(c.chars)
@@ -247,6 +249,18 @@ function normCommission(c, s) {
 }
 
 function arr(v) { return Array.isArray(v) ? v : []; }
+
+// 修改過程的一個版本：images＝繪師這一版傳的圖（可以多張），marks＝委託人註記後回傳的圖
+// 舊資料只有 image（一版一張）：搬進 images；image 一直保留成第一張，舊版程式還是看得到
+function normRevision(r) {
+  r = r && typeof r === 'object' ? r : {};
+  const ok = (f) => f && typeof f === 'object' && f.file;
+  const images = arr(r.images).filter(ok);
+  if (ok(r.image) && !images.some((f) => f.file === r.image.file)) images.unshift(r.image);
+  return Object.assign({}, r, { images, marks: arr(r.marks).filter(ok), image: images[0] || null });
+}
+// 一個版本裡所有的圖（繪師的圖＋回傳的註記圖）
+function revImages(r) { return r ? [...arr(r.images), ...arr(r.marks)] : []; }
 
 function pad(n) { return String(n).padStart(2, '0'); }
 function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
@@ -270,8 +284,37 @@ function daysLeft(deadline, now) {
 function stageOf(db, c) {
   return db.settings.stages.find((s) => s.id === c.stageId) || db.settings.stages[0];
 }
+// 某位繪師（委託人）自己的進度流程：{ order: [階段 id…], skip: [不用的階段 id…] }
+// 沒設定就照「設定 › 進度階段」的順序。之後新增的階段（不在 order 裡）放到「已交付」之前
+function normFlow(f) {
+  if (!f || typeof f !== 'object') return null;
+  const ids = (a) => arr(a).filter((x) => typeof x === 'string' && x);
+  const order = ids(f.order), skip = ids(f.skip);
+  return order.length || skip.length ? { order, skip } : null;
+}
+function flowStages(stages, flow, keepId) {
+  const f = normFlow(flow);
+  if (!f) return stages.slice();
+  const byId = new Map(stages.map((s) => [s.id, s]));
+  const out = [];
+  for (const id of f.order) { const s = byId.get(id); if (s && !out.includes(s)) out.push(s); }
+  for (const s of stages) {
+    if (out.includes(s)) continue;
+    const di = out.findIndex((x) => x.done);
+    if (!s.done && di >= 0) out.splice(di, 0, s); else out.push(s);
+  }
+  const skip = new Set(f.skip);
+  const list = out.filter((s) => !skip.has(s.id) || s.id === keepId);
+  return list.length ? list : out;
+}
+function flowOf(db, c) {
+  const cl = c && c.clientId ? (db.clients || []).find((x) => x.id === c.clientId) : null;
+  return cl ? cl.flow : null;
+}
+// 這筆委託要走的階段（依繪師的流程排好；目前所在的階段一定在裡面）
+function stagesFor(db, c) { return flowStages(db.settings.stages, flowOf(db, c), c && c.stageId); }
 function stageIndex(db, c) {
-  const i = db.settings.stages.findIndex((s) => s.id === c.stageId);
+  const i = stagesFor(db, c).findIndex((s) => s.id === c.stageId);
   return i < 0 ? 0 : i;
 }
 function isDelivered(db, c) { return !!stageOf(db, c).done; }
@@ -292,7 +335,7 @@ function totalDue(c) { return (Number(c.price) || 0) + extraTotal(c); }
 function unpaid(c) { return Math.max(0, totalDue(c) - paidTotal(c)); }
 function countedRevisions(c) { return c.revisions.filter((r) => r.counted).length; }
 function progressPct(db, c) {
-  const n = db.settings.stages.length;
+  const n = stagesFor(db, c).length;
   if (c.closed) return 100;
   return Math.round(((stageIndex(db, c) + 1) / n) * 100);
 }
@@ -424,7 +467,7 @@ function autoMilestones(db, c, now) {
   const st = parseDate(c.startDate);
   const start = st && st > today0 ? st : today0;
   const span = Math.max(0, Math.round((end - start) / 86400000));
-  const work = db.settings.stages.filter((s) => s.group === 'work');
+  const work = stagesFor(db, c).filter((s) => s.group === 'work');
   const have = new Set(c.milestones.map((m) => m.name));
   return work.map((s, i) => {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + Math.round(span * (i + 1) / (work.length + 1)));
@@ -458,7 +501,7 @@ function allFileRefs(db) {
   for (const cl of db.clients) { if (cl.avatar) add(cl.avatar); cl.refs.forEach(add); (cl.works || []).forEach(add); (cl.records || []).forEach((r) => (r.files || []).forEach(add)); (cl.chars || []).forEach((x) => add(x && x.image)); }
   for (const c of db.commissions) {
     c.refs.forEach(add); c.finals.forEach(add); c.sourceFiles.forEach(add);
-    c.revisions.forEach((r) => add(r.image));
+    c.revisions.forEach((r) => { add(r.image); revImages(r).forEach(add); });
     c.payments.forEach((p) => add(p.proof));
   }
   // 委託者帳自己的角色設定圖
@@ -605,7 +648,8 @@ function collabOut(c) { return (Array.isArray(c.collab) ? c.collab : []).reduce(
 const API = {
   BOOKS, CLIENT_STAGES, CLIENT_TERMS, swapTerms, stampChanges, syncPayload, mergeDbs, DEVICE_SETTINGS,
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
-  stageOf, stageIndex, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
+  normRevision, revImages,
+  stageOf, stageIndex, stagesFor, flowStages, normFlow, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,
   clientName, upcoming, stats, dueReminders, dueUnpaidReminders, dueEventReminders, upcomingEvents, normEvent, RECORDS, depositStage, autoMilestones, cmpVersion, nextCode, allFileRefs,
   FX_CURS, FX_EXTRA, fxCurs, FX_NAMES, FX_KINDS, parseBotRates, FX_INTL_URLS, parseIntlRates, PAYPAL_DEFAULT, paypalCfg, paypalFee, isPaypal, collabOut,
   normChars, normCharRefs, charOf, charTags

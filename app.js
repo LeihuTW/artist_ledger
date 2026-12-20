@@ -4,14 +4,14 @@ const M = window.Model;
 const I18N = window.I18N;
 // window.api 由 preload 提供
 
-// 介面語言：繁體中文／English（存在這台裝置，不會同步）
-const LANGS = { zh: '繁體中文', en: 'English' };
+// 介面語言：繁體中文／简体中文／English／日本語（存在這台裝置，不會同步）
+const LANGS = I18N.LANGS; // 繁體中文、简体中文、English、日本語
 function langPref() { try { const v = localStorage.getItem('al-lang'); return LANGS[v] ? v : 'zh'; } catch (e) { return 'zh'; } }
 I18N.setLang(langPref());
-const EN = () => I18N.on();
+const EN = () => I18N.isEn(); // 只有英文（直接寫英文的地方用）
 const LOC = () => I18N.locale();
 function applyLang() {
-  document.documentElement.lang = EN() ? 'en' : 'zh-Hant-TW';
+  document.documentElement.lang = I18N.htmlLang();
   // index.html 裡固定的文字（側欄按鈕、說明）
   document.querySelectorAll('[data-i18n-src], .brand, [data-book], #side .side-btn:not(#privacy-btn)').forEach((el) => {
     if (!el.dataset.i18nSrc) el.dataset.i18nSrc = el.textContent;
@@ -74,7 +74,7 @@ const WEB = () => !!(S.info && S.info.web);
 // 英文介面：委託者用詞換完後，再把程式內建的文字換成英文（一樣不動使用者內容）
 function tr(html) {
   html = String(html ?? '');
-  const sw = CLIENT(), en = EN();
+  const sw = CLIENT(), en = I18N.on();
   if (!sw && !en) return html.replace(/[\uE000\uE001]/g, '');
   const fix = (t) => { if (sw) t = M.swapTerms(t, 'client'); return en ? I18N.mark(t) : t; };
   let out = '', i = 0;
@@ -153,12 +153,15 @@ function route() {
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
 // 切換語言：內建的階段、類型、款項來源名稱若還是預設值，問要不要一起換（會同步到其他裝置）
+// 回傳 [[繁體原文, 各語言的名稱…]]：不管現在是哪一種語言的預設名稱，都能換成要切換的語言
 function defaultPairs() {
   const z = [...M.DEFAULT_STAGES, ...M.CLIENT_STAGES].map((x) => x.name).concat(M.DEFAULT_TYPES, M.CLIENT_TYPES, M.DEFAULT_PAY_SOURCES, M.CLIENT_PAY_SOURCES, ['接單中']);
-  return [...new Set(z)].map((a) => [a, I18N.dict[a]]).filter(([a, b]) => b && a !== b);
+  return [...new Set(z)].map((a) => [a, I18N.dict[a], I18N.dictJa[a], I18N.toCn(a)].filter((v, i) => i === 0 || (v && v !== a)));
 }
+function nameIn(zh, to) { return to === 'en' ? (I18N.dict[zh] || zh) : to === 'ja' ? (I18N.dictJa[zh] || zh) : to === 'zh-CN' ? I18N.toCn(zh) : zh; }
 function localizeDefaults(db, to) {
-  const map = new Map(defaultPairs().map(([zh, en]) => (to === 'en' ? [zh, en] : [en, zh])));
+  const map = new Map();
+  defaultPairs().forEach(([zh, ...alts]) => { const t = nameIn(zh, to); [zh, ...alts].forEach((v) => { if (v !== t && !map.has(v)) map.set(v, t); }); });
   const f = (v) => (map.has(v) ? map.get(v) : v);
   let n = 0;
   const g = (v) => { const r = f(v); if (r !== v) n++; return r; };
@@ -176,8 +179,8 @@ async function setLangUi(l, quiet) {
   const to = I18N.getLang();
   const probe = JSON.parse(JSON.stringify(S.db));
   if (!quiet && localizeDefaults(probe, to)) {
-    const ok = await confirmBox(to === 'en' ? '也把內建的進度階段、類型和款項來源名稱換成英文嗎？' : '也把內建的進度階段、類型和款項來源名稱換回中文嗎？',
-      '只會換還是預設名稱的項目，你自己改過的不會動。有設定同步的話，其他裝置也會看到新的名稱。', '換');
+    const q = { zh: '也把內建的進度階段、類型和款項來源名稱換回中文嗎？', en: '也把內建的進度階段、類型和款項來源名稱換成英文嗎？', ja: '也把內建的進度階段、類型和款項來源名稱換成日文嗎？', 'zh-CN': '也把內建的進度階段、類型和款項來源名稱換成簡體中文嗎？' }[to];
+    const ok = await confirmBox(q, '只會換還是預設名稱的項目，你自己改過的不會動。有設定同步的話，其他裝置也會看到新的名稱。', '換');
     if (ok) { localizeDefaults(S.db, to); await commit(); return; }
   }
   render();
@@ -257,7 +260,7 @@ function sideNav() {
 function closeCommission(c) {
   c.closed = true; c.closedAt = M.today();
   if (!c.deliveredAt) c.deliveredAt = M.today();
-  const last = S.db.settings.stages.filter((s) => s.done).pop(); if (last) c.stageId = last.id;
+  const last = M.stagesFor(S.db, c).filter((s) => s.done).pop() || S.db.settings.stages.filter((s) => s.done).pop(); if (last) c.stageId = last.id;
   touch(c);
 }
 
@@ -306,8 +309,8 @@ async function maybeClose(id) {
 async function afterPayment(id, paidNow) {
   const c = comm(id); if (!c || !paidNow) return;
   const ds = M.depositStage(S.db);
-  const di = ds ? S.db.settings.stages.indexOf(ds) : -1;
-  if (ds && !c.closed && M.stageIndex(S.db, c) < di) {
+  const di = ds ? M.stagesFor(S.db, c).indexOf(ds) : -1;
+  if (ds && di >= 0 && !c.closed && M.stageIndex(S.db, c) < di) {
     if (await confirmBox(`要把進度推到「${ds.name}」嗎？`, '已經記錄收到款項，目前進度還在前面的階段。', '推進')) await changeStage(id, ds.id);
     return;
   }
@@ -360,9 +363,54 @@ function dropZone(slot, owner, text) {
   return `<div class="drop-zone mt" data-drop="${slot}" data-owner="${owner}" data-act="pick" data-slot="${slot}" role="button" tabindex="0">${escT(text)}</div>`;
 }
 
+// 刪除前的提醒：電腦版移到 _removed（設定頁看得到），手機版直接刪掉
+const TRASH_NOTE = () => (WEB() ? '會直接刪除。' : '會移到「設定 › 已刪除的檔案」，30 天後自動清掉。')
+// 設定頁「已刪除的檔案」：位置、檔案數、大小（讀完再填進畫面）
+function trashInfoHtml() {
+  const t = S.trashInfo;
+  if (!S.trashLoading) { S.trashLoading = true; api.trashInfo().then((x) => { S.trashInfo = x; const el = $('#trashInfo'); if (el) el.innerHTML = tr(trashInfoHtml()); }).catch(() => {}).finally(() => { setTimeout(() => { S.trashLoading = false; }, 3000); }); }
+  if (!t) return escT('讀取中…');
+  return `${esc(t.dir)}<br>${t.files ? `${t.files} 個檔案，共 ${sizeTxt(t.bytes)}` : '目前是空的'}`;
+}
+
+// 修改過程的一個版本：繪師傳的圖（可以多張）、委託人註記後回傳的圖
+const revOf = (owner) => { const [cid, rid] = String(owner).split('|'); const c = comm(cid); return c ? { c, r: c.revisions.find((x) => x.id === rid) } : {}; };
+function revThumb(c, r, f, slot) {
+  const owner = `${c.id}|${r.id}`;
+  return `<figure class="thumb"><button class="img" data-act="viewRev" data-owner="${c.id}" data-rid="${r.id}" data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>
+    <button class="x" data-act="rmFile" data-slot="${slot}" data-owner="${owner}" data-fid="${f.id}" aria-label="移除">×</button></figure>`;
+}
+function revRow(c, r) {
+  const owner = `${c.id}|${r.id}`;
+  const add = (slot, text) => `<div class="drop-zone revadd" data-drop="${slot}" data-owner="${owner}" data-act="pick" data-slot="${slot}" role="button" tabindex="0">${escT(text)}</div>`;
+  return `
+          <div class="rev">
+            <div class="revimgs">
+              <div class="thumbs revth">${r.images.map((f) => revThumb(c, r, f, 'revImg')).join('')}${add('revImg', r.images.length ? '＋ 這一版再加圖' : '＋ 放這一版的圖')}</div>
+            </div>
+            <div class="grow col" style="gap:6px;min-width:0">
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <span class="ver">${esc(r.ver)}</span>
+                <input type="text" value="${esc(r.title)}" data-chg="revField" data-f="title" data-owner="${c.id}" data-rid="${r.id}" aria-label="版本名稱" style="flex:1;min-width:80px;height:32px">
+                <input type="date" value="${esc(r.date)}" data-chg="revField" data-f="date" data-owner="${c.id}" data-rid="${r.id}" aria-label="日期" style="width:150px;height:32px">
+                <label class="chk sub" style="white-space:nowrap"><input type="checkbox" data-chg="cmpSel" data-rid="${r.id}" ${S.view.cmp.includes(r.id) ? 'checked' : ''}> 比較</label>
+                <button class="btn sm ghost danger" style="padding:0 6px" data-act="delRev" data-owner="${c.id}" data-rid="${r.id}">刪除</button>
+              </div>
+              <textarea data-chg="revField" data-f="feedback" data-owner="${c.id}" data-rid="${r.id}" placeholder="註解／委託人回饋（這一版改了什麼）" aria-label="註解與回饋">${esc(r.feedback)}</textarea>
+              <div class="revmarks">
+                <div class="sub">委託人回傳的註記圖${r.marks.length ? `（${r.marks.length}）` : ''}</div>
+                <div class="thumbs revth sm">${r.marks.map((f) => revThumb(c, r, f, 'revMark')).join('')}${add('revMark', '＋ 加入委託人回傳的註記圖')}</div>
+              </div>
+              <label class="chk sub"><input type="checkbox" data-chg="revField" data-f="counted" data-owner="${c.id}" data-rid="${r.id}" ${r.counted ? 'checked' : ''}> 計入修改次數</label>
+            </div>
+          </div>`;
+}
+
 // 附件欄位對應
 const SLOTS = {
-  rev: { kind: 'revisions', images: true, list: (id) => comm(id).revisions.map((r) => r.image).filter(Boolean) },
+  rev: { kind: 'revisions', images: true, list: (id) => comm(id).revisions.flatMap(M.revImages) },
+  revImg: { kind: 'revisions', images: true, list: (o) => { const { r } = revOf(o); return r ? r.images : []; } },
+  revMark: { kind: 'revisions', images: true, list: (o) => { const { r } = revOf(o); return r ? r.marks : []; } },
   refs: { kind: 'refs', images: true, list: (id) => comm(id).refs },
   finals: { kind: 'finals', images: true, list: (id) => comm(id).finals },
   source: { kind: 'source', images: false, list: (id) => comm(id).sourceFiles },
@@ -384,11 +432,16 @@ async function addFiles(slot, owner, refs) {
     refreshRecFiles(); return;
   }
   if (slot === 'rev') {
+    // 一次放進來的圖＝同一個版本（繪師常常一次傳好幾張）
     const c = comm(owner);
-    for (const f of refs) {
-      const n = c.revisions.length + 1;
-      c.revisions.push({ id: uid(), ver: `v${n}`, title: M.stageOf(S.db, c).name, date: M.today(), image: f, feedback: '', counted: n > 1 });
-    }
+    const n = c.revisions.length + 1;
+    c.revisions.push({ id: uid(), ver: `v${n}`, title: M.stageOf(S.db, c).name, date: M.today(), image: refs[0], images: refs.slice(), marks: [], feedback: '', counted: n > 1 });
+    touch(c);
+  } else if (slot === 'revImg' || slot === 'revMark') {
+    const { c, r } = revOf(owner);
+    if (!r) { refs.forEach((f) => api.trashFile(f.file)); return; }
+    (slot === 'revImg' ? r.images : r.marks).push(...refs);
+    r.image = r.images[0] || null;
     touch(c);
   } else if (slot === 'clientRefs') {
     client(owner).refs.push(...refs);
@@ -538,7 +591,8 @@ function vCommission(id) {
   const lastBk = S.db.meta.lastBackup;
   const bkOk = lastBk && lastBk.results.length && lastBk.results.every((r) => r.ok) ? Date.parse(lastBk.at) : 0;
   const newSince = c.sourceFiles.filter((f) => (f.addedTs || Date.parse(f.addedAt + 'T23:59:59')) > bkOk).length;
-  const next = set.stages[idx + 1];
+  const flow = M.stagesFor(S.db, c);
+  const next = flow[idx + 1];
   return `
   <div class="between" style="align-items:flex-start">
     <div>
@@ -557,11 +611,14 @@ function vCommission(id) {
     </div>
   </div>
 
-  <ol class="steps mt" aria-label="委託進度">${set.stages.map((s, i) => `
+  <ol class="steps mt" aria-label="委託進度">${flow.map((s, i) => `
     <li class="${i < idx || c.closed ? 'past' : i === idx ? 'cur' : ''}">
       <button data-act="setStage" data-id="${c.id}" data-stage="${s.id}" aria-current="${i === idx ? 'step' : 'false'}">
         <span class="dot">${i < idx || c.closed ? '✓' : i + 1}</span><span>${esc(s.name)}</span></button></li>`).join('')}
   </ol>
+  <div class="row" style="justify-content:flex-end;margin-top:4px">${CLIENT() && cl
+    ? `<button class="btn sm ghost" data-act="editFlow" data-id="${cl.id}" title="每位繪師的流程不一樣時，可以替這位繪師另外排順序">${cl.flow ? `↕ ${esc(nickOf(cl))} 的流程（已自訂）` : `↕ 調整 ${esc(nickOf(cl))} 的進度順序`}</button>`
+    : `<a href="#/settings" class="sub" style="font-size:12px">↕ 調整進度順序</a>`}</div>
 
   <div class="split mt">
     <div class="main">
@@ -575,22 +632,8 @@ function vCommission(id) {
           </div>
         </div>
         ${used > c.freeRevisions ? `<div class="warnpanel mt" style="padding:10px 14px">已超過免費修改次數 ${used - c.freeRevisions} 次，記得和委託人確認加價。</div>` : ''}
-        ${dropZone('rev', c.id, '＋ 上傳新版本：把圖拖到這裡，或點一下選檔（每張圖會建立一個版本）')}
-        <div class="mt">${revs.map((r) => `
-          <div class="rev">
-            <button class="img" data-act="viewRev" data-owner="${c.id}" data-rid="${r.id}" aria-label="檢視 ${esc(r.ver)}">${r.image && isImg(r.image) ? timg(r.image) : ''}</button>
-            <div class="grow col" style="gap:6px;min-width:0">
-              <div class="row" style="gap:8px;flex-wrap:nowrap">
-                <span class="ver">${esc(r.ver)}</span>
-                <input type="text" value="${esc(r.title)}" data-chg="revField" data-f="title" data-owner="${c.id}" data-rid="${r.id}" aria-label="版本名稱" style="flex:1;min-width:80px;height:32px">
-                <input type="date" value="${esc(r.date)}" data-chg="revField" data-f="date" data-owner="${c.id}" data-rid="${r.id}" aria-label="日期" style="width:150px;height:32px">
-                <label class="chk sub" style="white-space:nowrap"><input type="checkbox" data-chg="cmpSel" data-rid="${r.id}" ${S.view.cmp.includes(r.id) ? 'checked' : ''}> 比較</label>
-                <button class="btn sm ghost danger" style="padding:0 6px" data-act="delRev" data-owner="${c.id}" data-rid="${r.id}">刪除</button>
-              </div>
-              <textarea data-chg="revField" data-f="feedback" data-owner="${c.id}" data-rid="${r.id}" placeholder="註解／委託人回饋（這一版改了什麼）" aria-label="註解與回饋">${esc(r.feedback)}</textarea>
-              <label class="chk sub"><input type="checkbox" data-chg="revField" data-f="counted" data-owner="${c.id}" data-rid="${r.id}" ${r.counted ? 'checked' : ''}> 計入修改次數</label>
-            </div>
-          </div>`).join('') || '<div class="empty">還沒有任何版本</div>'}</div>
+        ${dropZone('rev', c.id, '＋ 上傳新版本：把圖拖到這裡，或點一下選檔（一次放進來的圖會在同一個版本）')}
+        <div class="mt">${revs.map((r) => revRow(c, r)).join('') || '<div class="empty">還沒有任何版本</div>'}</div>
       </section>
       <section class="panel">
         <h2>參考資料（這筆委託）</h2>
@@ -748,6 +791,7 @@ function vClient(id) {
           <div style="white-space:pre-wrap;background:var(--stripe);border:1px solid var(--line2);border-radius:8px;padding:10px;line-height:1.7">${PV() ? '（隱私模式中不顯示）' : esc(cl.notes || '—')}</div></div>
         <div class="row"><button class="btn" data-act="editClient" data-id="${cl.id}">編輯資料</button>${fr ? '' : `<button class="btn pri" data-act="newCommissionFor" data-id="${cl.id}">＋ 為他新增委託</button>`}
           <span class="grow"></span>${cs.length ? `<button class="btn sm ghost" data-act="moveComms" data-id="${cl.id}" title="勾選幾筆委託，一次改到別的${CLIENT() ? '繪師' : '委託人'}底下">把委託改給別人…</button>` : ''}${S.db.clients.length > 1 ? `<button class="btn sm ghost" data-act="mergeClient" data-id="${cl.id}" title="把這筆的委託、款項和紀錄搬到另一筆（例如對方後來自己做的資料卡）">搬到另一筆…</button>` : ''}<button class="btn sm ghost danger" data-act="delClient" data-id="${cl.id}">刪除</button></div>
+        ${CLIENT() && !fr ? `<div class="row" style="gap:8px"><span class="sub">進度流程：</span>${cl.flow ? `<span>${M.stagesFor(S.db, { clientId: cl.id }).map((x) => esc(x.name)).join(' → ')}</span>` : '<span class="sub">照預設順序</span>'}<button class="btn sm ghost" data-act="editFlow" data-id="${cl.id}" title="這位繪師的流程和預設不一樣時，替他另外排順序、拿掉用不到的階段">↕ 調整</button></div>` : ''}
         ${cl.noName && cs.length ? `<div class="warnpanel" style="padding:10px 14px;line-height:1.7">這裡是新增時沒填${CLIENT() ? '繪師' : '委託人'}的委託（${cs.length} 筆）。之後想起來是誰的，按「把委託改給別人…」就能勾選幾筆一次改過去。</div>` : ''}
       </section>
       ${CLIENT() && !fr ? recPanel(cl, cs) : ''}
@@ -1130,7 +1174,7 @@ function vGallery() {
   let items = [];
   for (const c of S.db.commissions) {
     for (const f of c.finals) items.push({ f, c, slot: 'finals', label: '完稿' });
-    if (v.galleryRev) for (const r of c.revisions) if (r.image) items.push({ f: r.image, c, slot: 'rev', label: r.ver, rid: r.id });
+    if (v.galleryRev) for (const r of c.revisions) for (const f of M.revImages(r)) items.push({ f, c, slot: 'rev', label: r.ver, rid: r.id });
   }
   const total = items.length;
   const tagMemo = new Map(), tagsOf = (c) => { if (!tagMemo.has(c.id)) tagMemo.set(c.id, charTagsOf(c)); return tagMemo.get(c.id); };
@@ -1328,7 +1372,9 @@ const LOST_HELP = `<details class="casehelp"><summary>手機掉了怎麼辦？</
 </details>`;
 // ───────── Apps Script 圖解（模擬畫面，標出要按的地方）─────────
 // 畫面上的 Google 介面文字照使用者的語言顯示（用 esc 包起來，不再經過翻譯）
-const GL = (zh, en) => esc(EN() ? en : zh);
+const GL_JA = {"Google 尚未驗證": "Google はこのアプリを", "不要按「新增部署作業」": "「新しいデプロイ」は押さない", "偵錯": "デバッグ", "允許": "許可", "允許存取你的帳戶": "アカウントへのアクセスを許可", "前往「未命名的專案」(不安全)": "無題のプロジェクト（安全ではないページ）に移動", "原本是「版本 1」，改成「新版本」": "「バージョン 1」→「新バージョン」", "執行": "実行", "執行作業記錄": "実行ログ", "執行身分": "次のユーザーとして実行", "審查權限": "権限を確認", "我": "自分", "所有人": "全員", "才能存取資料。": "アクセスするには承認が必要です。", "新增部署作業": "新しいデプロイ", "新版本": "新バージョン", "未命名": "無題", "未命名的專案": "無題のプロジェクト", "查看、編輯雲端硬碟…": "Google ドライブの表示と編集…", "檔案": "ファイル", "測試部署作業": "デプロイをテスト", "版本": "バージョン", "程式碼.gs": "コード.gs", "管理部署作業": "デプロイを管理", "網址（不會變）": "URL（変わりません）", "網頁應用程式": "ウェブアプリ", "設定": "設定", "誰可以存取": "アクセスできるユーザー", "這個專案需要你的授權": "このプロジェクトがデータに", "這個應用程式": "確認していません", "連線到外部服務": "外部サービスへの接続", "進行中": "有効", "進階": "詳細", "選取類型": "種類の選択", "部署 ▾": "デプロイ ▾", "部署": "デプロイ", "需要授權": "承認が必要です", "（網址會變）": "（URLが変わります）"};
+const GL_CN = {"Google 尚未驗證": "Google 尚未验证", "不要按「新增部署作業」": "不要点“新建部署”", "偵錯": "调试", "允許": "允许", "允許存取你的帳戶": "允许访问您的账号", "前往「未命名的專案」(不安全)": "转至“无标题项目”（不安全）", "原本是「版本 1」，改成「新版本」": "原本是“版本 1”，改成“新版本”", "執行": "运行", "執行作業記錄": "执行日志", "執行身分": "执行身份", "審查權限": "查看权限", "我": "我", "所有人": "任何人", "才能存取資料。": "才能访问数据。", "新增部署作業": "新建部署", "新版本": "新版本", "未命名": "无标题", "未命名的專案": "无标题项目", "查看、編輯雲端硬碟…": "查看、编辑云端硬盘…", "檔案": "文件", "測試部署作業": "测试部署", "版本": "版本", "程式碼.gs": "代码.gs", "管理部署作業": "管理部署", "網址（不會變）": "网址（不会变）", "網頁應用程式": "Web 应用", "設定": "配置", "誰可以存取": "谁可以访问", "這個專案需要你的授權": "此项目需要您的授权", "這個應用程式": "此应用", "連線到外部服務": "连接到外部服务", "進行中": "有效", "進階": "高级", "選取類型": "选择类型", "部署 ▾": "部署 ▾", "部署": "部署", "需要授權": "需要授权", "（網址會變）": "（网址会变）"};
+const GL = (zh, en) => esc(I18N.isEn() ? en : I18N.isJa() ? (GL_JA[zh] || en) : I18N.isCn() ? (GL_CN[zh] || I18N.toCn(zh)) : zh);
 const HL = '#E8710A';
 function gsMark(x, y, w, h, n) {
   return `<rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="7" fill="none" stroke="${HL}" stroke-width="3"/>` +
@@ -1580,7 +1626,7 @@ function vSettings() {
     <div class="main">
       <section class="panel col">
         <h2>外觀</h2>
-        <div class="seg" role="group" aria-label="語言 Language" style="max-width:320px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-act="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
+        <div class="seg" role="group" aria-label="語言 Language" style="max-width:440px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-act="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
         <div class="seg theme-seg" role="group" aria-label="外觀">${Object.entries(THEMES).map(([k, v]) => `<button type="button" data-act="theme" data-v="${k}" class="${themePref() === k ? 'on' : ''}" aria-pressed="${themePref() === k}">${v}</button>`).join('')}</div>
         <h3 class="sub" style="font-weight:500;margin:4px 0 0">畫面大小</h3>
         <div class="seg" role="group" aria-label="畫面大小" style="max-width:560px">${ZOOM_LIST.map(([k, v]) => `<button type="button" data-act="zoom" data-v="${k}" class="${zoomPref() === k ? 'on' : ''}" aria-pressed="${zoomPref() === k}">${v}</button>`).join('')}</div>
@@ -1613,7 +1659,7 @@ function vSettings() {
 
       <section class="panel col">
         <div class="between"><h2>進度階段</h2><button class="btn" data-act="addStage">＋ 新增階段</button></div>
-        <p class="hint">${CLIENT() ? '可以改名、調整順序、增減。設為「已交付」的階段代表已經收到完稿，不會再跳交稿提醒。' : '可以改名、調整順序、增減。「公開分組」決定這個階段在公開排單上歸類為準備中、製作中或已交付；設為「已交付」的階段不會再跳死線提醒。'}</p>
+        <p class="hint">${CLIENT() ? '可以改名、調整順序、增減。設為「已交付」的階段代表已經收到完稿，不會再跳交稿提醒。這裡是預設順序；某位繪師的流程不一樣，到他的資料卡或委託頁按「↕ 調整」另外排。' : '可以改名、調整順序、增減。「公開分組」決定這個階段在公開排單上歸類為準備中、製作中或已交付；設為「已交付」的階段不會再跳死線提醒。'}</p>
         ${set.stages.map((s, i) => `<div class="row strow" style="flex-wrap:nowrap">
           <span class="sub" style="width:22px">${i + 1}</span>
           <div class="stnm"><input type="text" value="${esc(s.name)}" data-chg="stageName" data-id="${s.id}" aria-label="階段名稱">${used(s.id) ? `<span class="stcnt">案件數量：${used(s.id)}</span>` : ''}</div>
@@ -1695,6 +1741,12 @@ function vSettings() {
         <h2>資料位置</h2>
         <div class="mono" style="word-break:break-all">${esc(info.dataDir || '')}</div>
         <div class="row"><button class="btn" data-act="openDataDir">開啟資料夾</button><button class="btn" data-act="changeDataDir">搬移到其他位置…</button></div>
+      </section>`}
+      ${WEB() || !api.trashInfo ? '' : `<section class="panel col">
+        <h2>已刪除的檔案</h2>
+        <p class="hint" style="margin:0">在程式裡刪除的圖和附件，會先移到資料夾裡的 <span class="mono">_removed</span>（依刪除日期分資料夾），<b>30 天後自動清掉</b>。刪錯了可以在這裡找回來；想馬上釋放空間就按「永久清空」。之後備份時，備份資料夾裡的同一個檔也會一起刪掉。</p>
+        <div id="trashInfo" class="mono" style="word-break:break-all">${trashInfoHtml()}</div>
+        <div class="row"><button class="btn" data-act="openTrash">開啟已刪除的檔案</button><button class="btn danger" data-act="emptyTrash">永久清空</button></div>
       </section>`}
       <section class="panel" style="line-height:1.8">
         <h2>關於</h2>
@@ -2009,7 +2061,8 @@ function formCommission(c, presetClient) {
         if (paidNow > 0) {
           target.payments.push({ id: uid(), label: '訂金', amount: paidNow, method: '', date: M.today(), status: 'paid', proof: null, source: '', account: '', payer: '', note: '' });
           const ds = M.depositStage(S.db);
-          if (ds && set.stages.indexOf(ds) > set.stages.findIndex((x) => x.id === target.stageId)) target.stageId = ds.id;
+          const fl = M.stagesFor(S.db, target);
+          if (ds && fl.indexOf(ds) > fl.findIndex((x) => x.id === target.stageId)) target.stageId = ds.id;
         }
         // 補登以前的委託：剩下的款項記成已收、直接結案（日期用死線或接單日）
         if (fd.get('doneAll')) {
@@ -2017,7 +2070,7 @@ function formCommission(c, presetClient) {
           const rest = M.unpaid(target);
           if (rest > 0) target.payments.push({ id: uid(), label: paidNow > 0 ? '尾款' : '全額', amount: rest, method: '', date: when, status: 'paid', proof: null, source: '', account: '', payer: '', note: '' });
           if (paidNow > 0) target.payments[0].date = target.startDate || when;
-          const last = set.stages.filter((x) => x.done).pop(); if (last) target.stageId = last.id;
+          const last = M.stagesFor(S.db, target).filter((x) => x.done).pop() || set.stages.filter((x) => x.done).pop(); if (last) target.stageId = last.id;
           target.closed = true; target.closedAt = when; target.deliveredAt = when;
         }
         S.db.commissions.push(target);
@@ -2345,7 +2398,7 @@ function updNote() {
 }
 function setupWizard() {
   const set = S.db.settings;
-  openModal(`<div class="seg" role="group" aria-label="語言 Language" style="max-width:260px;margin-bottom:10px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-wz="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
+  openModal(`<div class="seg" role="group" aria-label="語言 Language" style="max-width:440px;margin-bottom:10px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-wz="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
   <h2>歡迎使用繪師委託帳本</h2>
   <p class="sub" style="line-height:1.7">先花一分鐘設定幾個項目，之後都可以在「設定與備份」修改。</p>
   <form class="col mt" style="gap:16px">
@@ -2973,7 +3026,8 @@ const ocStyleOf = () => myProfile().ocStyle || 'gallery';
 const ocBgOf = () => OcPage.okHex(myProfile().ocBg);
 // 網頁附上名片代碼；代碼產生失敗（例如資料卡還沒填）就不附
 const ocOpts = (bg, code) => { let card = code || ''; try { if (!card) card = myCardCode(); } catch (e) { card = ''; } return { bg: bg === undefined ? ocBgOf() : bg, kind: CLIENT() ? 'client' : 'artist', card, webUrl: (S.info && S.info.webUrl) || OcPage.WEB_APP, shareUrl: (() => { const u = myProfile().ocUrl; return u ? shortOf(u) || u : ''; })() }; };
-async function ocHtml(style, bg) { const { data } = await ocBuild(false); return ocRender(data, ocOpts(bg), style); }
+// 預覽框不能跑程式：不放語言選單（發布、匯出網頁才有）
+async function ocHtml(style, bg, preview) { const { data } = await ocBuild(false); return ocRender(data, Object.assign(ocOpts(bg), preview ? { langSwitch: false } : {}), style); }
 // 簡易版型＝原本的作品集／設定網頁；完整版型＝個人連結頁
 const ocLayoutOf = () => (myProfile().ocLayout === 'full' ? 'full' : 'simple');
 const ocRender = (data, opts, style) => (ocLayoutOf() === 'full' ? OcPage.renderLinks(data, opts) : OcPage.render(data, style || ocStyleOf(), opts));
@@ -3028,7 +3082,12 @@ function jpegUnder(dataUrl, budget) {
 const OC_SWATCH = {
   gallery: '<span class="sw sw-g"><i></i><i></i><i></i></span>',
   tabs: '<span class="sw sw-t"><b></b><b></b><b></b><i></i></span>',
-  magazine: '<span class="sw sw-m"><i></i><b></b><i></i></span>'
+  magazine: '<span class="sw sw-m"><i></i><b></b><i></i></span>',
+  wall: '<span class="sw sw-w"><i></i><i></i><i></i><i></i><i></i><i></i></span>',
+  sidebar: '<span class="sw sw-s"><b></b><i></i></span>',
+  scrap: '<span class="sw sw-p"><i></i><i></i><b></b></span>',
+  exhibit: '<span class="sw sw-e"><i></i></span>',
+  film: '<span class="sw sw-f"><i></i><i></i><i></i></span>'
 };
 function ocPanel() {
   const p = myProfile(), sets = OcPage.cleanSets(p.oc), st = ocStyleOf(), W = OCW(), lay = ocLayoutOf();
@@ -3036,7 +3095,7 @@ function ocPanel() {
   return `<section class="panel col mt">
     <div class="between"><h2>我的${W.page}</h2><button class="btn" data-act="cardEdit">${sets.length ? W.edit : W.addBtn}</button></div>
     <div class="f"><span>版型</span><div class="seg oclay" role="group" aria-label="版型">${OcPage.LAYOUTS.map((l) => `<button type="button" class="${lay === l.id ? 'on' : ''}" data-act="ocLayout" data-v="${l.id}" aria-pressed="${lay === l.id}">${l.name}</button>`).join('')}</div>
-      <span class="hint">${lay === 'full' ? '完整：個人連結頁，用區塊整合委託狀態、委託表單、價目、商店、贊助和作品集，同一個網址。' : `簡易：原本的${W.page}，三種樣式可選。`}</span></div>
+      <span class="hint">${lay === 'full' ? '完整：個人連結頁，用區塊整合委託狀態、委託表單、價目、商店、贊助和作品集，同一個網址。' : `簡易：原本的${W.page}，${OcPage.STYLES.length} 種樣式可選。`}</span></div>
     ${lay === 'full' ? `
     <div class="between lkpanel"><p class="hint" style="margin:0">目前有 ${nb} 個顯示中的區塊。可以拖曳排序、暫時隱藏，委託狀態、價目表和${W.set}會從帳本自動帶入。</p><button class="btn pri" data-act="linkEdit">編輯區塊</button></div>
     <div class="f"><span>網頁底色</span>${ocBgPicker(ocBgOf(), 'data-act="ocBg" data-v')}<span class="hint">選「預設」用米白；文字和卡片顏色會依底色深淺自動調整。</span></div>
@@ -3156,7 +3215,7 @@ function arList() {
 function ocArrange() {
   const p = myProfile(), kind = CLIENT() ? 'client' : 'artist';
   S.arDraft = { order: OcPage.cleanOrder(p.ocOrder, kind), sets: JSON.parse(JSON.stringify(OcPage.cleanSets(p.oc))), style: ocStyleOf() };
-  openModal(`<div class="between"><h2>調整網頁排版</h2><div class="seg" role="group" aria-label="樣式">${OcPage.STYLES.map((s) => `<button type="button" data-arst="${s.id}" class="${S.arDraft.style === s.id ? 'on' : ''}" aria-pressed="${S.arDraft.style === s.id}">${s.name}</button>`).join('')}</div></div>
+  openModal(`<div class="between"><h2>調整網頁排版</h2><div class="seg ocsty" role="group" aria-label="樣式">${OcPage.STYLES.map((s) => `<button type="button" data-arst="${s.id}" class="${S.arDraft.style === s.id ? 'on' : ''}" aria-pressed="${S.arDraft.style === s.id}">${s.name}</button>`).join('')}</div></div>
     <div class="lked mt">
       <div class="lkleft col" data-dscroll><p class="hint" style="margin:0">拿 ⠿ 拖曳排序（也可以點 ⠿ 後按 ↑↓ 鍵）。頭像和名字固定在最上面；${CLIENT() ? '設定' : '作品分類'}裡的文字和圖片可以穿插排列，也可以拖到別組。內容請到「編輯資料卡」修改。</p>
         <div class="col lklist" data-dl="part" data-arlist>${arList()}</div></div>
@@ -3167,7 +3226,7 @@ function ocArrange() {
     onOpen: (root) => {
       const fr = root.querySelector('.ocframe'), list = root.querySelector('[data-arlist]');
       let seq = 0, timer = 0;
-      const load = async () => { if (!S.arDraft) return; const my = ++seq; const { data } = await ocBuild(false, null, { sets: S.arDraft.sets, order: S.arDraft.order }); if (my === seq && S.arDraft) fr.srcdoc = OcPage.render(data, S.arDraft.style, ocOpts()); };
+      const load = async () => { if (!S.arDraft) return; const my = ++seq; const { data } = await ocBuild(false, null, { sets: S.arDraft.sets, order: S.arDraft.order }); if (my === seq && S.arDraft) fr.srcdoc = OcPage.render(data, S.arDraft.style, Object.assign({ langSwitch: false }, ocOpts())); };
       const later = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
       const redraw = (focusSel) => { list.innerHTML = tr(arList()); later(); if (focusSel) { const f = list.querySelector(focusSel); if (f) f.focus(); } };
       root.addEventListener('click', (e) => {
@@ -3274,7 +3333,7 @@ function linkEditor() {
     onOpen: (root) => {
       const fr = root.querySelector('.ocframe'), list = root.querySelector('[data-lklist]');
       let seq = 0, timer = 0;
-      const load = async () => { const my = ++seq; const { data } = await ocBuild(false, null, { links: S.linkDraft, wide: S.linkWideDraft }); if (my === seq) fr.srcdoc = OcPage.renderLinks(data, ocOpts()); };
+      const load = async () => { const my = ++seq; const { data } = await ocBuild(false, null, { links: S.linkDraft, wide: S.linkWideDraft }); if (my === seq) fr.srcdoc = OcPage.renderLinks(data, Object.assign(ocOpts(), { langSwitch: false })); };
       const later = () => { clearTimeout(timer); timer = setTimeout(load, 450); };
       const redraw = () => { list.innerHTML = tr(lkList()); later(); };
       const at = (el) => { const it = el.closest('.lkit'); return it ? +it.dataset.i : -1; };
@@ -3345,15 +3404,16 @@ function ocPreviewModal(style) {
   S.ocPrevStyle = style || ocStyleOf();
   S.ocPrevBg = ocBgOf();
   const full = ocLayoutOf() === 'full';
-  openModal(`<div class="between"><h2>${full ? '個人連結頁' : OCW().page}預覽</h2><div class="seg" role="group" aria-label="樣式" ${full ? 'hidden' : ''}>${OcPage.STYLES.map((s) => `<button type="button" data-ocprev="${s.id}" class="${S.ocPrevStyle === s.id ? 'on' : ''}" aria-pressed="${S.ocPrevStyle === s.id}">${s.name}</button>`).join('')}</div></div>
+  openModal(`<div class="between"><h2>${full ? '個人連結頁' : OCW().page}預覽</h2><div class="seg ocsty" role="group" aria-label="樣式" ${full ? 'hidden' : ''}>${OcPage.STYLES.map((s) => `<button type="button" data-ocprev="${s.id}" class="${S.ocPrevStyle === s.id ? 'on' : ''}" aria-pressed="${S.ocPrevStyle === s.id}">${s.name}</button>`).join('')}</div></div>
     <div class="row mt" style="align-items:center;gap:10px"><span class="sub">底色</span><div data-ocbgwrap>${ocBgPicker(S.ocPrevBg, 'data-ocbg')}</div></div>
     <div class="ocframe-wrap mt"><div class="ocdev" role="group" aria-label="畫面寬度"><button type="button" data-ocw="100%" class="on">電腦</button><button type="button" data-ocw="390px">手機</button></div><iframe class="ocframe" title="設定網頁預覽" sandbox></iframe></div>
+    <p class="hint" style="margin:6px 0 0">發布後的網頁右下角有語言選單，訪客可以自己換成繁中、簡中、英文或日文。</p>
     <form><div class="foot"><button type="button" class="btn" data-act="close">關閉</button><button class="btn pri" type="submit">${full ? '用這個底色' : '用這個樣式和底色'}</button></div></form>`, {
     wide: true,
     onOpen: async (root) => {
       const fr = root.querySelector('.ocframe');
       let seq = 0;
-      const load = async () => { const my = ++seq; const html = await ocHtml(S.ocPrevStyle, S.ocPrevBg); if (my === seq) fr.srcdoc = html; };
+      const load = async () => { const my = ++seq; const html = await ocHtml(S.ocPrevStyle, S.ocPrevBg, true); if (my === seq) fr.srcdoc = html; };
       const setBg = (v) => { S.ocPrevBg = OcPage.okHex(v); root.querySelector('[data-ocbgwrap]').innerHTML = tr(ocBgPicker(S.ocPrevBg, 'data-ocbg')); load(); };
       root.addEventListener('click', (e) => {
         const b = e.target.closest('[data-ocprev]');
@@ -3777,6 +3837,46 @@ async function impApply(st) {
       await commit('已復原這次匯入');
     }),
     onSubmit: () => { go('#/overview'); }
+  });
+}
+// 某位繪師自己的進度順序（委託者帳）：每位繪師的流程不一樣，可以另外排順序、拿掉用不到的階段
+function formFlow(cl) {
+  const all = S.db.settings.stages;
+  const skip = new Set((cl.flow && cl.flow.skip) || []);
+  let list = M.flowStages(all, cl.flow && { order: cl.flow.order, skip: [] }).map((s) => ({ s, on: !skip.has(s.id) }));
+  openModal(`<h2>${esc(nickOf(cl))} 的進度順序</h2>
+    <p class="sub" style="line-height:1.7;margin:8px 0 0">每位繪師的流程不太一樣（例如先上色再細修、沒有線稿階段）。這裡排的順序只用在 ${esc(nickOf(cl))} 的委託；取消勾選的階段在他的委託裡不會出現。其他繪師照「設定 › 進度階段」的預設順序。</p>
+    <form class="col mt" style="gap:6px"><div data-fl class="col" style="gap:6px"></div>
+      <div class="foot"><button type="button" class="btn ghost" data-flreset>恢復預設順序</button><span class="grow"></span><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">儲存</button></div>
+    </form>`, {
+    onOpen: (root) => {
+      const box = root.querySelector('[data-fl]');
+      const draw = () => {
+        box.innerHTML = list.map((x, i) => `<div class="row strow" style="flex-wrap:nowrap;gap:8px">
+          <span class="sub" style="width:22px">${i + 1}</span>
+          <label class="chk grow" style="min-width:0"><input type="checkbox" data-flon="${i}" ${x.on ? 'checked' : ''}> <span${x.on ? '' : ' class="sub" style="text-decoration:line-through"'}>${escT(x.s.name)}</span>${x.s.done ? ' <span class="tag">已交付</span>' : ''}</label>
+          <button type="button" class="btn sm" data-flmv="${i}" data-v="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移 ${escT(x.s.name)}">↑</button>
+          <button type="button" class="btn sm" data-flmv="${i}" data-v="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="下移 ${escT(x.s.name)}">↓</button></div>`).join('');
+      };
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-flmv]'); if (!b) return;
+        const i = Number(b.dataset.flmv), j = i + Number(b.dataset.v);
+        if (j < 0 || j >= list.length) return;
+        [list[i], list[j]] = [list[j], list[i]]; draw();
+        const nb = box.querySelector(`[data-flmv="${j}"][data-v="${b.dataset.v}"]`) || box.querySelector(`[data-flmv="${j}"]`); if (nb) nb.focus();
+      });
+      box.addEventListener('change', (e) => { const c = e.target.closest('[data-flon]'); if (!c) return; list[Number(c.dataset.flon)].on = c.checked; draw(); });
+      root.querySelector('[data-flreset]').addEventListener('click', () => { list = all.map((s) => ({ s, on: true })); draw(); });
+      draw();
+    },
+    onSubmit: async () => {
+      if (!list.some((x) => x.on)) { toast('至少要留一個階段'); return false; }
+      const order = list.map((x) => x.s.id), sk = list.filter((x) => !x.on).map((x) => x.s.id);
+      const same = !sk.length && order.join() === all.map((s) => s.id).join();
+      cl.flow = same ? null : { order, skip: sk };
+      S.modal = null;
+      await commit(same ? `${nickOf(cl)} 改回預設順序` : `已儲存 ${nickOf(cl)} 的進度順序`);
+    }
   });
 }
 // 刪除還有委託的階段：每筆各別選要移到哪個階段，也可以勾選後一次移到同一個階段
@@ -4530,7 +4630,7 @@ const A = {
 
   setStage: (el) => changeStage(el.dataset.id, el.dataset.stage),
   nextStage: async (el) => {
-    const c = comm(el.dataset.id); const st = S.db.settings.stages; const i = M.stageIndex(S.db, c);
+    const c = comm(el.dataset.id); const st = M.stagesFor(S.db, c); const i = M.stageIndex(S.db, c);
     if (st[i + 1]) await changeStage(c.id, st[i + 1].id);
   },
   autoMs: async (el) => {
@@ -4580,8 +4680,8 @@ const A = {
   },
   delC: async (el) => {
     const c = comm(el.dataset.id);
-    if (!(await confirmBox(`刪除委託「${c.title}」？`, '委託紀錄會刪除；附件檔案會移到資料夾裡的 _removed，不會立刻消失。', '刪除'))) return;
-    for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.map((r) => r.image)].filter(Boolean)) await api.trashFile(f.file);
+    if (!(await confirmBox(`刪除委託「${c.title}」？`, '委託紀錄會刪除，附件檔案' + TRASH_NOTE(), '刪除'))) return;
+    for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.flatMap(M.revImages), ...c.payments.map((x) => x.proof)].filter((x) => x && x.file)) await api.trashFile(f.file);
     S.db.commissions = S.db.commissions.filter((x) => x.id !== c.id);
     await commit('已刪除'); go('#/overview');
   },
@@ -4615,10 +4715,10 @@ const A = {
     const cs = S.db.commissions.filter((c) => c.clientId === cl.id);
     const list = cs.slice(0, 8).map((c) => `・${c.title || c.type || '（未命名委託）'}${c.closed ? '（已結案）' : M.isWorking(S.db, c) ? '（進行中）' : ''}`).join('\n') + (cs.length > 8 ? `\n${I18N.L('…還有')} ${cs.length - 8} ${I18N.L('筆')}` : '');
     const ok = cs.length
-      ? await confirmBox(`${I18N.L('委託人')}「${nickOf(cl)}」${I18N.L('還有')} ${cs.length} ${I18N.L('筆委託')}`, `${list}\n\n${I18N.L('要連同這些委託一起刪除嗎？委託的附件和設定圖會移到資料夾裡的 _removed。只想保留委託的話，請先到委託裡把委託人改成別人，或用「搬到另一筆…」。')}`, `${I18N.L('連同')} ${cs.length} ${I18N.L('筆委託一起刪除')}`)
-      : await confirmBox(`刪除委託人「${nickOf(cl)}」？`, '設定圖會移到資料夾裡的 _removed。', '刪除');
+      ? await confirmBox(`${I18N.L('委託人')}「${nickOf(cl)}」${I18N.L('還有')} ${cs.length} ${I18N.L('筆委託')}`, `${list}\n\n${I18N.L('要連同這些委託一起刪除嗎？')}${I18N.L('委託的附件和設定圖')}${I18N.L(TRASH_NOTE())}${I18N.L('只想保留委託的話，請先到委託裡把委託人改成別人，或用「搬到另一筆…」。')}`, `${I18N.L('連同')} ${cs.length} ${I18N.L('筆委託一起刪除')}`)
+      : await confirmBox(`刪除委託人「${nickOf(cl)}」？`, '設定圖' + TRASH_NOTE(), '刪除');
     if (!ok) return;
-    for (const c of cs) for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.map((r) => r.image), ...c.payments.map((x) => x.proof)].filter((x) => x && x.file)) await api.trashFile(f.file);
+    for (const c of cs) for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.flatMap(M.revImages), ...c.payments.map((x) => x.proof)].filter((x) => x && x.file)) await api.trashFile(f.file);
     for (const f of [...cl.refs, ...(cl.works || [])]) await api.trashFile(f.file);
     const ids = new Set(cs.map((c) => c.id));
     S.db.commissions = S.db.commissions.filter((c) => !ids.has(c.id));
@@ -4632,7 +4732,7 @@ const A = {
   recEdit: (el) => { const x = recOf(el.dataset.id); if (x) formRecord(x.cl, x.r); },
   recDel: async (el) => {
     const x = recOf(el.dataset.id); if (!x) return;
-    if (!(await confirmBox('刪除這筆委託記錄？', x.r.files.length ? `裡面的 ${x.r.files.length} 個檔案會移到資料夾裡的 _removed，不會立刻消失。` : '', '刪除'))) return;
+    if (!(await confirmBox('刪除這筆委託記錄？', x.r.files.length ? `裡面的 ${x.r.files.length} 個檔案` + TRASH_NOTE() : '', '刪除'))) return;
     x.cl.records = x.cl.records.filter((r) => r.id !== x.r.id);
     for (const f of x.r.files) await api.trashFile(f.file);
     await commit('已刪除委託記錄');
@@ -4644,16 +4744,31 @@ const A = {
     viewer(items, Math.max(0, list.findIndex((f) => f.id === el.dataset.fid)));
   },
   viewRev: (el) => {
+    // 從新到舊，每一版先看繪師的圖，再看回傳的註記圖
     const c = comm(el.dataset.owner);
-    const revs = c.revisions.filter((r) => r.image).slice().reverse();
-    const items = revs.map((r) => ({ f: r.image, title: `${r.ver}｜${r.title}｜${r.date}`, note: r.feedback ? `註解／回饋：${r.feedback}` : '' }));
-    const idx = revs.findIndex((r) => r.id === el.dataset.rid);
+    const items = [];
+    for (const r of c.revisions.slice().reverse()) {
+      const head = `${r.ver}｜${r.title}｜${r.date}`, note = r.feedback ? `註解／回饋：${r.feedback}` : '';
+      r.images.forEach((f, i) => items.push({ f, rid: r.id, title: r.images.length > 1 ? `${head}（${i + 1}/${r.images.length}）` : head, note }));
+      r.marks.forEach((f) => items.push({ f, rid: r.id, title: `${head}｜${I18N.L(M.swapTerms('委託人回傳的註記圖', BOOK()))}`, note }));
+    }
+    let idx = items.findIndex((x) => x.rid === el.dataset.rid && (!el.dataset.fid || x.f.id === el.dataset.fid));
+    if (idx < 0) idx = items.findIndex((x) => x.rid === el.dataset.rid);
     if (items.length) viewer(items, Math.max(0, idx));
   },
   viewProof: (el) => { const p = comm(el.dataset.owner).payments.find((x) => x.id === el.dataset.pid); if (p && p.proof) viewer([{ f: p.proof, title: `${p.label} 匯款截圖` }], 0); },
   rmFile: async (el) => {
     const { slot, owner, fid } = el.dataset;
-    if (!(await confirmBox('移除這個檔案？', '檔案會移到資料夾裡的 _removed，不會立刻消失。', '移除'))) return;
+    if (!(await confirmBox('移除這個檔案？', '這個檔案' + TRASH_NOTE(), '移除'))) return;
+    if (slot === 'revImg' || slot === 'revMark') {
+      const { c, r } = revOf(owner); if (!r) return;
+      const key = slot === 'revImg' ? 'images' : 'marks';
+      const f = r[key].find((x) => x.id === fid);
+      r[key] = r[key].filter((x) => x.id !== fid);
+      r.image = r.images[0] || null;
+      if (f) await api.trashFile(f.file);
+      touch(c); await commit('已移除'); return;
+    }
     const holder = /^client/.test(slot) ? client(owner) : comm(owner);
     const key = { refs: 'refs', clientRefs: 'refs', clientWorks: 'works', finals: 'finals', source: 'sourceFiles' }[slot];
     const f = holder[key].find((x) => x.id === fid);
@@ -4670,9 +4785,9 @@ const A = {
   showFile: (el) => api.showFile(el.dataset.rel),
   delRev: async (el) => {
     const c = comm(el.dataset.owner); const r = c.revisions.find((x) => x.id === el.dataset.rid);
-    if (!(await confirmBox(`刪除版本 ${r.ver}？`, '圖檔會移到 _removed。', '刪除'))) return;
+    if (!(await confirmBox(`刪除版本 ${r.ver}？`, (M.revImages(r).length ? `這一版的 ${M.revImages(r).length} 張圖` : '') + (M.revImages(r).length ? TRASH_NOTE() : ''), '刪除'))) return;
     c.revisions = c.revisions.filter((x) => x.id !== r.id);
-    if (r.image) await api.trashFile(r.image.file);
+    for (const f of M.revImages(r)) await api.trashFile(f.file);
     S.view.cmp = S.view.cmp.filter((x) => x !== r.id);
     touch(c); await commit('已刪除版本');
   },
@@ -4681,7 +4796,8 @@ const A = {
     const [a, b] = S.view.cmp.map((id) => c.revisions.find((r) => r.id === id)).filter(Boolean).sort((x, y) => (x.date || '').localeCompare(y.date || ''));
     if (!a || !b) return;
     const side = (r) => `<div><div style="margin-bottom:6px"><span class="ver">${esc(r.ver)}</span> ${esc(r.title)}｜${esc(r.date)}</div>
-      ${r.image && isImg(r.image) ? `<img src="${imgUrl(r.image.file)}" alt="">` : '<div class="empty">沒有圖</div>'}<p style="white-space:pre-wrap;color:#ddd">${esc(r.feedback)}</p></div>`;
+      ${r.images.filter(isImg).map((f) => `<img src="${imgUrl(f.file)}" alt="">`).join('') || '<div class="empty">沒有圖</div>'}
+      ${r.marks.filter(isImg).length ? `<div class="sub" style="color:#aaa;margin-top:8px">委託人回傳的註記圖</div>${r.marks.filter(isImg).map((f) => `<img src="${imgUrl(f.file)}" alt="">`).join('')}` : ''}<p style="white-space:pre-wrap;color:#ddd">${esc(r.feedback)}</p></div>`;
     openModal(`<div class="between"><b>並排比較</b><button class="btn sm" data-act="close">關閉</button></div><div class="cmp mt">${side(a)}${side(b)}</div>`, { cls: 'viewer wide' });
   },
   delMs: async (el) => { const c = comm(el.dataset.owner); c.milestones = c.milestones.filter((m) => m.id !== el.dataset.mid); touch(c); await commit(); },
@@ -4724,6 +4840,13 @@ const A = {
   restore: async () => { const r = await api.restore(); if (r.ok) { S.db = await api.getDb(); render(); toast('已還原，原本的資料保留在：' + r.previous, 6000); } else if (r.error) toast(r.error, 5000); },
   checkMissing: async () => { const m = await api.missingFiles(); toast(m.length ? `有 ${m.length} 個附件找不到檔案，可以從備份還原` : '✓ 所有附件都在', 4000); },
   openDataDir: () => api.openDataDir(),
+  openTrash: () => api.openTrash(),
+  emptyTrash: async () => {
+    const t = S.trashInfo || await api.trashInfo();
+    if (!t.files) { toast('已刪除的檔案目前是空的'); return; }
+    if (!(await confirmBox('永久清空已刪除的檔案？', `會永久刪除 ${t.files} 個檔案（${sizeTxt(t.bytes)}），清掉之後就找不回來。`, '永久清空'))) return;
+    S.trashInfo = await api.emptyTrash(); render(); toast('已清空');
+  },
   createShortcuts: async () => { const r = await api.createShortcuts(); toast(r.ok ? '已建立捷徑，之後就能收到死線通知' : '建立失敗：' + r.error, 4000); },
   changeDataDir: async () => { const r = await api.changeDataDir(); if (r.ok) { S.info = await api.info(); S.db = await api.getDb(); render(); toast('資料已搬到：' + r.dataDir, 5000); } },
 
@@ -4739,6 +4862,7 @@ const A = {
     if (j < 0 || j >= st.length) return;
     [st[i], st[j]] = [st[j], st[i]]; await commit();
   },
+  editFlow: (el) => { const cl = client(el.dataset.id); if (cl) formFlow(cl); },
   delStage: async (el) => {
     const st = S.db.settings.stages; const s = st.find((x) => x.id === el.dataset.id);
     if (S.db.commissions.some((c) => c.stageId === s.id)) { formDelStage(s); return; }
@@ -5097,7 +5221,7 @@ document.addEventListener('drop', async (e) => {
 window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; render(); $('#view').scrollTop = 0; });
 
 // 程式更新後：如果這一版需要較新的同步腳本，跳提示帶使用者去更新（每台裝置、每個版本只主動提醒一次）
-const SCRIPT_VER = 15;
+const SCRIPT_VER = 16;
 async function afterUpdateScriptCheck() {
   let last = ''; try { last = localStorage.getItem('al-lastver') || ''; } catch (e) { /* 讀不到就當第一次 */ }
   const now = (S.info && S.info.version) || '';
@@ -5121,7 +5245,8 @@ const SCRIPT_NEEDS = [
   { v: 12, t: '作品集網頁放 GIF 動圖（網頁上限 20MB）' },
   { v: 13, t: '手機版抓臺灣銀行匯率、自訂縮網址' },
   { v: 14, t: '自動刪掉試算表裡空白的「工作表1」，把公開排單表排在最前面' },
-  { v: 15, t: 'Google 雲端備份自動清掉 60 天前的舊快照，不再一直累積' }
+  { v: 15, t: 'Google 雲端備份自動清掉 60 天前的舊快照，不再一直累積' },
+  { v: 16, t: '共享個案網頁可以切換繁中、簡中、英文、日文' }
 ];
 // ───────── 啟動 ─────────
 (async () => {

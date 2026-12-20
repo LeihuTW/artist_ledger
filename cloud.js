@@ -86,6 +86,8 @@ function parseCaseLink(text) {
 }
 
 // 分享出去的內容：只有進度、交稿日、階段日期、給對方看的備註、對話（金額要勾選才放）
+// 分享的人目前的介面語言（共享個案網頁的預設語言；訪客可以在網頁上換）
+const langNow = () => { try { const I = typeof module !== 'undefined' && module.exports ? require('./i18n') : window.I18N; return (I && I.getLang()) || 'zh'; } catch (e) { return 'zh'; } };
 function casePayload(db, c, ownerName) {
   const sh = c.share || {};
   const stages = db.settings.stages;
@@ -94,7 +96,7 @@ function casePayload(db, c, ownerName) {
     v: 1, title: cstr(c.title, 100), code: cstr(c.code, 30), owner: cstr(ownerName, 60), ownerRole: db.book === 'client' ? 'client' : 'artist',
     stages: stages.map((s) => cstr(s.name, 30)), stage: idx, closed: !!c.closed, deadline: cstr(c.deadline, 10),
     milestones: (c.milestones || []).map((m) => ({ name: cstr(m.name, 60), date: cstr(m.date, 10), done: !!m.done })),
-    note: cstr(sh.note, 3000), updated: new Date().toISOString(),
+    note: cstr(sh.note, 3000), updated: new Date().toISOString(), lang: langNow(),
     thread: (c.thread || []).slice(-200).map((m) => ({ id: cstr(m.id, 40), who: m.from === 'me' ? 'owner' : 'guest', name: cstr(m.name, 40), text: cstr(m.text, 1000), at: cstr(m.at, 30) }))
   };
   if (sh.showPay) {
