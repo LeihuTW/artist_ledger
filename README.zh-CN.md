@@ -13,8 +13,8 @@
 
 | 版本 | 下载 | 说明 |
 |---|---|---|
-| Windows 安装版 | [ArtistLedger-Setup-1.8.8.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.8.8.exe) | 一般使用者选这个 |
-| Windows 免安装版 | [ArtistLedger-Portable-1.8.8.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.8.8.exe) | 解压缩到文件夹就能用，可放U盘 |
+| Windows 安装版 | [ArtistLedger-Setup-1.8.8.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.8/ArtistLedger-Setup-1.8.8.exe) | 一般使用者选这个 |
+| Windows 免安装版 | [ArtistLedger-Portable-1.8.8.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.8/ArtistLedger-Portable-1.8.8.exe) | 解压缩到文件夹就能用，可放U盘 |
 | 网页版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手机浏览器打开，加到主画面 |
 
 文件检查码在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。旧版本可在 [Releases](https://github.com/LeihuTW/artist_ledger/releases) 找到。
@@ -53,6 +53,7 @@
 - **删除进度阶段时分配委托（1.8.1）**：设定的进度阶段会在名称框里显示“案件数量”；删除还有委托的阶段时，可以全选或勾几笔一次移到同一个阶段，也能每笔各别选。
 - **角色设定与角色 TAG（1.8.3）**：委托人有好几个角色时，各建一个设定（名称、参考图、备注）；新增委托时选这次画哪个（可多选、合委也行），完稿自动带上设定名称的 TAG，在作品图库点 TAG 就能找到同一个角色的所有作品。委托者身分也能建立自己的角色设定。
 - **手机浏览器版面修正（1.8.6）**：用手机浏览器开启时，新增／编辑委托等窗口底部的“保存”“取消”不会再被浏览器底部工具列挡住。
+- **1.8.8 其他新功能**：委托者账本每位画师可以有自己的进度顺序；作品集网页新增 5 种模板（作品墙、侧栏目录、手帐拼贴、展览留白、胶卷横滑）；一个版本可以放多张图和委托人回传的批注图；删除的文件可以在设置里找到，30 天后自动清除。共享个案页的语言菜单需要把同步脚本更新到第 16 版。
 - **我的资料卡互相带入（1.8.8）**：绘师账和委托者账的“我的资料卡”可以互相带入，按“从绘师账带入”或“从委托者账带入”，勾选要带的头像、名称、介绍、联系方式、社交平台链接等，不用两边各填一次。
 - **手机连接后同步密码仍错误的修正（1.8.7）**：电脑的连接设定停在旧网址＋旧密码时会自动改用 Google 表格同步那一组，连接代码和 QR code 也会变成正确的；更新后请手机重新连接一次。同步区块会显示网址结尾与密码末四码，方便两边对照。
 - **“同步密码不正确”修正（1.8.5）**：按过“重新产生”同步密码后，电脑的连接代码会一起换成新密码；已经卡住的电脑更新后会自动恢复，**手机要重新扫一次 QR code 或粘贴电脑的新连接代码**。同步失败时会说明是连接代码旧了还是脚本要重新部署。同步脚本更新到第 15 版（备份到 Google 云端时一并清掉旧快照）。
