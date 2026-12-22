@@ -1,3 +1,3 @@
-832918989a85a741925bde9ed4e9def215f74cef78a51f82fea0cdf044c32691  ArtistLedger-Setup-1.8.9.exe
-8b535656ef0b85ab00aba6da29a94fbdbb81efd52dabec3f055fa8dbe8b69322  ArtistLedger-Portable-1.8.9.exe
-9b7b660fed2950b4ea90074741940a7d29cbdea03d03c1699dfc70c60ff7261d  app-1.8.9.asar
+af8e2e707202cc75d74f7d281088583fdae504f07314bb20f049b310d6d9e960  ArtistLedger-Setup-1.9.0.exe
+6ada18aa8f84cdd92aa9c806977293d1b3cf720eda5c7d8fed95cf268220de55  ArtistLedger-Portable-1.9.0.exe
+9cfcdad73d368ae6621350695f603d55e0b2fb649f19c5ee5fe238dd26200f38  app-1.9.0.asar
