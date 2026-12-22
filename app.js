@@ -292,6 +292,7 @@ function render() {
   S.needRender = false;
   document.body.classList.toggle('privacy', PV());
   const r = route();
+  if (S.cEdit && !(r.name === 'c' && r.id === S.cEdit)) S.cEdit = ''; // 離開這筆委託後，下次點進來又從瀏覽開始
   const views = { overview: vOverview, c: vCommission, clients: () => vClients(false), friends: () => vClients(true), client: vClient, payments: vPayments, calendar: vCalendar, gallery: vGallery, sync: vSync, settings: vSettings, more: vMore, mycard: vMyCard, about: vAbout };
   const navKey = { c: 'overview', client: rosterOf(client(r.id)) }[r.name] || r.name;
   document.querySelectorAll('#side a').forEach((a) => a.classList.toggle('on', a.dataset.nav === navKey));
@@ -327,7 +328,7 @@ function quickRoutes(r) {
   }
   if (r.name === 'new') { history.replaceState(null, '', '#/overview'); render(); formCommission(); }
   if (r.name === 'quickpay') { history.replaceState(null, '', '#/overview'); render(); pickCommission('記一筆收款', (c) => formPayment(c)); }
-  if (r.name === 'quickrev') { history.replaceState(null, '', '#/overview'); render(); pickCommission('上傳修改圖', (c) => { go(`#/c/${c.id}`); pickInto('rev', c.id); }); }
+  if (r.name === 'quickrev') { history.replaceState(null, '', '#/overview'); render(); pickCommission('上傳修改圖', (c) => { S.cEdit = c.id; go(`#/c/${c.id}`); pickInto('rev', c.id); }); }
 }
 
 function sideStatus() {
@@ -686,9 +687,67 @@ function cardHtml(c) {
 }
 
 // ───────── 單筆委託 ─────────
+// ───────── 單筆委託：瀏覽模式（只看，不顯示任何編輯欄位） ─────────
+const cModeSeg = (c, edit) => `<div class="seg cmode" role="group" aria-label="顯示方式"><button type="button" data-act="cMode" data-id="${c.id}" data-m="view" aria-pressed="${!edit}" class="${edit ? '' : 'on'}">瀏覽</button><button type="button" data-act="cMode" data-id="${c.id}" data-m="edit" aria-pressed="${edit}" class="${edit ? 'on' : ''}">編輯</button></div>`;
+function vCommissionView(c) {
+  const cl = clientOf(c), idx = M.stageIndex(S.db, c), d = deadlineInfo(c), flow = M.stagesFor(S.db, c);
+  const price = M.totalDue(c), paid = M.paidTotal(c), used = M.countedRevisions(c), tg = charTagsOf(c);
+  const next = flow[idx + 1], due = M.unpaid(c), sharing = c.follow || (c.share && c.share.on);
+  const evs = (S.db.events || []).filter((e) => e.commissionIds.includes(c.id));
+  const pic = (f, attrs) => `<figure class="thumb"><button class="img" ${attrs} data-fid="${f.id}" aria-label="檢視 ${esc(f.name)}">${isImg(f) ? timg(f) : `<span class="file-ico">${esc(extOf(f))}</span>`}</button>${f.caption ? `<figcaption>${esc(f.caption)}</figcaption>` : ''}</figure>`;
+  const slotPics = (list, slot) => `<div class="thumbs fit vthumbs mt">${list.map((f) => pic(f, `data-act="view" data-slot="${slot}" data-owner="${c.id}"`)).join('')}</div>`;
+  const revPic = (r) => (f) => pic(f, `data-act="viewRev" data-owner="${c.id}" data-rid="${r.id}"`);
+  const revs = c.revisions.slice().reverse();
+  const refItems = (c.refItems || []).map((r) => `<div class="refitem"><div style="min-width:0;word-break:break-all">${PV() ? '<span class="sub">（隱私模式中不顯示）</span>' : r.url ? `<a href="#" data-act="ext" data-url="${esc(r.url)}">🔗 ${esc(r.title || r.url.replace(/^https?:\/\/(www\.)?/, ''))} ↗</a>` : `<div style="white-space:pre-wrap">${esc(r.text)}</div>`}</div></div>`).join('');
+  const chars = (c.chars || []).map((r) => M.charOf(S.db, r)).filter(Boolean).length;
+  const info = [['規格', c.spec], ['授權', c.license], ['公開排單備註', CLIENT() ? '' : c.publicNote], ['私人備註', c.notes]].filter((x) => x[1]);
+  const ms = c.milestones.slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  return `<div class="cview">
+  <div class="between" style="align-items:flex-start">
+    <div>
+      <a href="#/overview" class="sub">← 回委託總覽</a>
+      <h1 style="margin-top:6px">${esc(c.title || c.type || '（未命名委託）')} <span class="sub" style="font-size:14px;font-weight:400">#${esc(c.code)}</span> ${c.closed ? '<span class="tag">已結案</span>' : ''}</h1>
+      <div class="sub" style="margin-top:6px">委託人：${cl ? `<a href="#/client/${cl.id}">${esc(nickOf(cl))}${cl.name && cl.nickname ? `（${esc(pv(cl.name))}）` : ''}</a>` : '未指定'}｜類型：${esc(c.type || '—')}｜接單日 ${esc(c.startDate || '—')}${CLIENT() && cl && cl.queueUrl ? `｜<a href="#" data-act="ext" data-url="${esc(cl.queueUrl)}">繪師排單頁 ↗</a>` : ''}</div>
+      ${tg.length ? `<div class="chartags" style="margin-top:6px">${tg.map((t) => charChip(t)).join('')}</div>` : ''}
+    </div>
+    <div class="row">
+      ${cModeSeg(c, false)}
+      ${!c.closed || due > 0 ? `<button class="btn" data-act="payAdd" data-id="${c.id}">記一筆收款</button>` : ''}
+      ${!c.closed && next ? `<button class="btn pri" data-act="nextStage" data-id="${c.id}">推進到「${esc(next.name)}」</button>` : ''}
+    </div>
+  </div>
+  <section class="panel vsum mt">
+    <div><span class="sub">目前進度</span><b>${c.closed ? '已結案' : esc((flow[idx] || {}).name || '—')}</b><span class="vdots" aria-hidden="true">${flow.map((s, i) => `<i class="${c.closed || i < idx ? 'past' : i === idx ? 'cur' : ''}" title="${esc(s.name)}"></i>`).join('')}</span></div>
+    <div><span class="sub">死線</span><b>${c.deadline ? `${md(c.deadline)}（${wk(c.deadline)}）` : '未定'}</b><span class="sub ${d.cls}">${c.closed || !c.deadline ? '' : escT(d.left > 0 ? `剩 ${d.left} 天` : d.txt)}</span></div>
+    <div><span class="sub">收款</span><b>${money(paid)}</b><span class="sub">${due > 0 ? `報價 ${money(price)}，未收 ${money(due)}` : price ? '已收清' : '還沒填報價'}</span></div>
+    <div><span class="sub">修改次數</span><b class="${used > c.freeRevisions ? 'badc' : ''}">${used} / ${c.freeRevisions}</b><span class="sub">${used > c.freeRevisions ? `已超過免費修改次數 ${used - c.freeRevisions} 次` : `還可以免費改 ${c.freeRevisions - used} 次`}</span></div>
+  </section>
+  <div class="split mt">
+    <div class="main">
+      ${c.finals.length ? `<section class="panel"><h2>完成作品</h2>${slotPics(c.finals, 'finals')}</section>` : ''}
+      ${revs.length ? `<section class="panel"><h2>修改過程</h2>${revs.map((r) => `<article class="vrev">
+        <div class="row" style="gap:8px"><span class="ver">${esc(r.ver)}</span><b>${esc(r.title)}</b><span class="sub">${esc(r.date)}</span></div>
+        <div class="vrevb"><div class="thumbs fit vthumbs">${r.images.map(revPic(r)).join('')}</div>
+        ${r.feedback || r.marks.length ? `<div class="vfb">${r.feedback ? `<div class="sub">註解／回饋</div><p>${esc(r.feedback)}</p>` : ''}${r.marks.length ? `<div class="sub">委託人回傳的註記圖</div><div class="thumbs revth sm">${r.marks.map(revPic(r)).join('')}</div>` : ''}</div>` : ''}</div></article>`).join('')}</section>` : ''}
+      ${c.refs.length || refItems ? `<section class="panel"><h2>參考資料</h2>${c.refs.length ? slotPics(c.refs, 'refs') : ''}${refItems ? `<div class="refitems mt">${refItems}</div>` : ''}
+        ${cl && cl.refs.length ? `<p class="hint">委託人的角色設定圖在 <a href="#/client/${cl.id}">委託人資料卡</a>（${cl.refs.length} 張）。</p>` : ''}</section>` : ''}
+      ${!c.finals.length && !revs.length && !c.refs.length && !refItems ? '<section class="panel empty">還沒有圖片。按上面的「編輯」就能加入。</section>' : ''}
+    </div>
+    <aside class="aside">
+      ${evs.length ? `<section class="panel col"><h2>相關活動</h2>${evs.map((e) => `<a href="#" class="plist between" data-act="evOpen" data-id="${e.id}"><span>${esc(e.title)}</span><span class="sub">${e.submitBy ? `送稿 ${md(e.submitBy)}` : evRange(e)}</span></a>`).join('')}</section>` : ''}
+      ${sharing ? `<section class="panel col"><h2>共享個案</h2>${c.follow ? caseFollowInfo(c) : ''}${caseConvo(c)}</section>` : ''}
+      ${info.length ? `<section class="panel"><h2>委託內容</h2><dl class="vdl">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}<dt>放作品集</dt><dd>${c.portfolioOk ? '可以（委託人已同意）' : '未同意／未確認'}</dd></dl></section>` : ''}
+      ${chars ? commCharPanel(c) : ''}
+      ${ms.length ? `<section class="panel"><h2>階段日期</h2>${ms.map((m) => `<div class="vline ${m.done ? 'done' : ''}"><span>${m.done ? '✓' : '○'} ${esc(m.name)}</span><span class="sub">${esc(md(m.date))}</span></div>`).join('')}</section>` : ''}
+      ${c.payments.length ? `<section class="panel"><h2>收款紀錄</h2>${c.payments.map((p) => `<div class="vline"><span>${esc(p.label)}${p.proof ? ` <button class="btn sm ghost" style="padding:0 4px" data-act="viewProof" data-owner="${c.id}" data-pid="${p.id}" aria-label="看匯款截圖">🧾</button>` : ''}<span class="sub vsm">${esc([p.method, p.source, pv(M.accountLabel(S.db, p.account))].filter(Boolean).join('｜'))}</span>${fxLine(p)}${p.note ? `<span class="sub vsm">${esc(p.note)}</span>` : ''}</span><span class="nowrap"><b>${money(p.amount)}</b> <span class="${p.status === 'paid' ? 'sub' : 'warnc'}">${p.status === 'paid' ? `${esc(md(p.date))} 已收` : '未收'}</span></span></div>`).join('')}${collabPanel(c, price)}</section>` : ''}
+      ${!CLIENT() && c.sourceFiles.length ? `<section class="panel"><h2>繪圖原檔</h2>${c.sourceFiles.map((f) => `<div class="vline"><span style="word-break:break-all">${esc(f.name)}<span class="sub">　${sizeTxt(f.size)}</span></span><button class="btn sm" data-act="openFile" data-rel="${esc(f.file)}">開啟</button></div>`).join('')}</section>` : ''}
+    </aside>
+  </div></div>`;
+}
 function vCommission(id) {
   const c = comm(id);
   if (!c) return `<div class="panel empty">找不到這筆委託。<a href="#/overview">回總覽</a></div>`;
+  if (S.cEdit !== c.id) return vCommissionView(c); // 點進委託先是瀏覽模式，按「編輯」才顯示下面的編輯畫面
   const cl = clientOf(c), set = S.db.settings, idx = M.stageIndex(S.db, c), d = deadlineInfo(c);
   const price = M.totalDue(c), base = Number(c.price) || 0, extra = M.extraTotal(c), paid = M.paidTotal(c);
   const revs = c.revisions.slice().reverse();
@@ -709,7 +768,8 @@ function vCommission(id) {
       ${(() => { const tg = charTagsOf(c); return `<div class="row chartags" style="margin-top:6px;gap:6px"><span class="sub">角色設定：</span>${tg.length ? tg.map((t) => charChip(t)).join('') : '<span class="sub">未選</span>'}<button type="button" class="btn sm ghost" data-act="editC" data-id="${c.id}">${tg.length ? '更改' : '選擇'}</button></div>`; })()}
     </div>
     <div class="row">
-      <button class="btn" data-act="editC" data-id="${c.id}">編輯</button>
+      ${cModeSeg(c, true)}
+      <button class="btn" data-act="editC" data-id="${c.id}">編輯基本資料</button>
       <button class="btn" data-act="toggleClose" data-id="${c.id}">${c.closed ? '重新開啟' : EN() ? 'Close' : '結案'}</button>
       <button class="btn danger" data-act="delC" data-id="${c.id}">刪除</button>
       ${!c.closed && next ? `<button class="btn pri" data-act="nextStage" data-id="${c.id}">推進到「${esc(next.name)}」</button>` : ''}
@@ -1700,7 +1760,7 @@ function connectedPanel() {
     <div class="sub">${status}</div>
     ${eff.url && !PV() ? `<div class="sub">${escT('目前連到')}：<span class="mono">…${esc(String(Sheets.checkExecUrl(eff.url).url || eff.url).replace(/\/exec$/, '').slice(-8))}/exec</span>，${escT('同步密碼末四碼')}：<span class="mono">${esc(String(eff.token || '').slice(-4) || '—')}</span>${escT('（電腦和手機這兩個要一樣）')}</div>` : ''}
     ${m.error && /同步密碼/.test(m.error) && !S.cloudRunning ? cloudTokenHelp() : c.relinkAt && !WEB() ? `<div class="warnpanel" style="padding:10px 14px;line-height:1.7">${escT('這台電腦的同步密碼已經換新，連線代碼也跟著變了。手機或其他電腦如果顯示「同步密碼不正確」，請重新掃描下面的 QR code，或貼上新的連線代碼。')} <button class="btn sm" data-act="relinkOk">知道了</button></div>` : ''}
-    <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。圖片不走同步：電腦版在「設定與備份」把「Google 雲端」加進備份位置後，手機會自動從雲端備份下載缺的圖片。</p>
+    <p class="hint" style="margin:0">繪師帳和委託者帳都會同步：打開時自動拉取，修改後約 15 秒自動上傳。手機加的圖片會自動傳到你的 Google 雲端硬碟，電腦再自動下載；電腦加的圖片，要先在電腦版「設定與備份」把「Google 雲端」加進備份位置，手機才下載得到。</p>
     ${imgPanel()}
     <label class="chk"><input type="checkbox" data-chg="cloudAuto" ${c.auto !== false ? 'checked' : ''}> 自動同步</label>
     ${!WEB() ? `<div class="qrbox col">
@@ -1747,7 +1807,7 @@ function vSettings() {
       </section>
       ${WEB() ? `<section class="panel col" data-cat="data"${at('data')}>
         <h2>備份</h2>
-        <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 同步頁），文字資料就會存一份在你的 Google 試算表。圖片會從電腦的 Google 雲端備份下載（見下方）；也可以定期匯出備份檔存到雲端硬碟。</p>
+        <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 同步頁），文字資料就會存一份在你的 Google 試算表。圖片會透過你的 Google 雲端硬碟和電腦互相同步（見下方）；也可以定期匯出備份檔存到雲端硬碟。</p>
         ${imgPanel()}
         <div class="row"><button class="btn pri" data-act="runBackup">匯出備份檔（含圖片）</button><button class="btn" data-act="mobileDrive" ${S.backupRunning ? 'disabled' : ''}>${S.backupRunning ? '上傳中…' : '備份到 Google 雲端'}</button><button class="btn" data-act="restore">從備份檔還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
         <p class="hint" style="margin:0">「備份到 Google 雲端」會把備份檔（含圖片）上傳到你的雲端硬碟「ArtistLedger 備份 › 手機備份」，需要先設定電腦與手機同步。要還原時，從雲端硬碟下載那個檔案，再按「從備份檔還原」。</p>
@@ -2193,7 +2253,7 @@ function formCommission(c, presetClient) {
       S.modal = null;
       await commit(isNew ? '已建立委託' : '已儲存');
       if (more) { formCommission(null, clientId); toast(`已建立「${target.title}」，可以接著記下一筆`); return false; }
-      if (isNew) go(`#/c/${target.id}`);
+      if (isNew) { S.cEdit = target.id; go(`#/c/${target.id}`); } // 剛建立的委託通常還要補資料，直接進編輯
     }
   });
 }
@@ -2482,19 +2542,22 @@ function formPayment(c, p) {
   });
 }
 
-// 手機版：圖片從電腦的 Google 雲端備份下載
-const IMG_SYNC_TIP = '圖片不走同步，只同步文字。要在手機看到圖片，請在電腦版「設定與備份 › 備份」按「＋ Google 雲端」；電腦備份完成後，手機同步時會自動從雲端備份下載圖片。';
+// 圖片同步：經過使用者自己的雲端硬碟（ArtistLedger 備份）
+const IMG_SYNC_TIP = '這支手機加的圖片會自動傳到你的 Google 雲端硬碟，電腦同步時會自動下載。要在手機看到電腦裡的圖片，請在電腦版「設定與備份 › 備份」按「＋ Google 雲端」。';
 const IMG_MSG = {
   nobackup: '雲端備份裡還沒有圖片。請在電腦版「設定與備份 › 備份」按「＋ Google 雲端」，備份完成後，手機就會自動下載圖片。',
-  notyet: '有些圖片雲端備份裡還沒有（電腦可能還沒備份到），電腦備份完成後再按「下載圖片」。',
-  error: '下載圖片失敗',
-  ok: '圖片都在這支手機裡了。'
+  notyet: '有些圖片雲端還沒有：可能是加圖片的那支手機還沒上傳完，或電腦還沒備份到 Google 雲端。之後會自動再試。',
+  big: '有圖片超過 30 MB，沒有自動同步。',
+  error: '圖片同步失敗',
+  ok: '圖片都同步好了。'
 };
 function imgPanel() {
-  if (!WEB() || !api.imageState) return '';
-  const x = api.imageState();
-  const msg = x.running ? I18N.L(`正在從 Google 雲端下載圖片…（已下載 ${x.got} 張）`) : x.status ? escT(IMG_MSG[x.status] || '') + (x.status === 'error' && x.error ? `：${esc(x.error)}` : '') : escT('電腦版開了「備份到 Google 雲端」後，手機會從雲端備份下載缺的圖片（同步完成後自動進行）。');
-  return `<div class="infobox col" style="gap:6px"><b>${escT('圖片')}</b><span class="sub" style="font-size:13px">${msg}</span><button class="btn sm" data-act="pullImages" style="width:max-content" ${x.running || !scriptUrl() ? 'disabled' : ''}>${escT('下載圖片')}</button></div>`;
+  const x = WEB() ? (api.imageState ? api.imageState() : null) : S.imgState;
+  if (!x || !(WEB() || scriptUrl())) return '';
+  const msg = x.running ? `${escT('正在同步圖片…')} ${x.sent ? `↑ ${x.sent}　` : ''}${x.got ? `↓ ${x.got}` : ''}`
+    : x.status ? escT(IMG_MSG[x.status] || '') + (x.status === 'error' && x.error ? `：${escT(x.error)}` : '')
+      : escT(WEB() ? '同步完成後，這支手機加的圖片會自動上傳，缺的圖片會自動下載。' : '同步完成後，會自動下載手機加的圖片。');
+  return `<div class="infobox col" style="gap:6px"><b>${escT('圖片')}</b><span class="sub" style="font-size:13px">${msg}</span><button class="btn sm" data-act="pullImages" style="width:max-content" ${x.running || !scriptUrl() ? 'disabled' : ''}>${escT('立即同步圖片')}</button></div>`;
 }
 // 版本更新：一鍵下載並更新（電腦版）
 function updButtons(L) {
@@ -4214,23 +4277,31 @@ const CASE_HELP = (other) => EN() ? CASE_HELP_EN(other === '繪師' ? 'artist' :
   拿到網址的人都能看，請只傳給對方本人。按「停止共享」後網址就打不開了。</p>
   <p>第一次使用前：在「Google 同步」頁按「複製同步腳本」，貼到 Apps Script 全部取代，再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署；「誰可以存取」要選「所有人」。</p>
 </details>`;
-function casePanel(c) {
-  const sh = c.share, fo = c.follow, other = CLIENT() ? '繪師' : '委託人';
+function caseConvo(c) {
+  const other = CLIENT() ? '繪師' : '委託人';
   const thread = (c.thread || []);
-  const convo = `<div class="thread mt" aria-label="對話">${thread.length ? thread.slice(-50).map((m) => `<div class="tmsg ${m.from === 'me' ? 'me' : ''}">
+  return `<div class="thread mt" aria-label="對話">${thread.length ? thread.slice(-50).map((m) => `<div class="tmsg ${m.from === 'me' ? 'me' : ''}">
       <div class="tn">${esc(m.from === 'me' ? '我' : (m.name || other))}・${esc(String(m.at || '').slice(5, 16).replace('T', ' '))}${m.from === 'me' && !m.sent ? '・<span style="color:var(--warn,#B4501A)">等待同步送出</span>' : ''}</div>
       <div class="tb">${PV() ? '（隱私模式）' : esc(m.text)}</div></div>`).join('') : '<div class="sub">還沒有訊息</div>'}</div>
     <form class="col mt" data-form="caseMsg" data-id="${c.id}" style="gap:6px"><textarea name="text" rows="2" maxlength="1000" placeholder="傳訊息給${other}（下次同步時送出）" aria-label="傳訊息"></textarea>
       <div class="row" style="justify-content:flex-end"><button class="btn sm" type="button" data-act="runCloud">立即同步</button><button class="btn sm pri" type="submit">送出</button></div></form>`;
-  if (fo) {
-    const d = c.followData;
-    return `<section class="panel col"><div class="between"><h2>共享個案（雙方同步）</h2><button class="btn sm ghost" data-act="caseUnfollow" data-id="${c.id}">停止追蹤</button></div>
-      ${fo.error ? `<div class="badc">${escT(fo.error)}</div>` : ''}
+}
+function caseFollowInfo(c) {
+  const fo = c.follow, d = c.followData, other = CLIENT() ? '繪師' : '委託人';
+  return `${fo.error ? `<div class="badc">${escT(fo.error)}</div>` : ''}
       ${d ? `<div class="sub">${esc(d.owner || other)} 分享的進度${d.updated ? `｜更新於 ${esc(d.updated.slice(5, 16).replace('T', ' '))}` : ''}</div>
         <div><b>${d.closed ? '已結案' : esc(d.stages[d.stage] || '')}</b>${d.deadline ? `｜交稿日 ${esc(d.deadline)}` : ''}</div>
         ${d.pay ? `<div class="sub">金額 ${esc(d.pay.currency)} ${amt(d.pay.price)}｜已付 ${esc(d.pay.currency)} ${amt(d.pay.paid)}</div>` : ''}
         ${d.milestones.length ? `<div class="sub">${d.milestones.map((m) => `${m.done ? '✓' : '○'} ${esc(m.name)} ${esc(m.date)}`).join('<br>')}</div>` : ''}
-        ${d.note ? `<div style="white-space:pre-wrap;font-size:14px" class="refitem">${PV() ? '（隱私模式）' : esc(d.note)}</div>` : ''}` : '<div class="sub">同步後就會顯示對方的進度</div>'}
+        ${d.note ? `<div style="white-space:pre-wrap;font-size:14px" class="refitem">${PV() ? '（隱私模式）' : esc(d.note)}</div>` : ''}` : '<div class="sub">同步後就會顯示對方的進度</div>'}`;
+}
+function casePanel(c) {
+  const sh = c.share, fo = c.follow, other = CLIENT() ? '繪師' : '委託人';
+  const thread = c.thread || [], convo = caseConvo(c);
+  if (fo) {
+    const d = c.followData;
+    return `<section class="panel col"><div class="between"><h2>共享個案（雙方同步）</h2><button class="btn sm ghost" data-act="caseUnfollow" data-id="${c.id}">停止追蹤</button></div>
+      ${caseFollowInfo(c)}
       <p class="hint" style="margin:0">這一單是${esc(d && d.owner || other)}分享的。對方更新進度、交稿日時，這裡會自動跟著改；在下面傳的訊息對方也會收到。你自己記的付款、備註只存在你的帳本。</p>
       ${convo}</section>`;
   }
@@ -4598,6 +4669,7 @@ const A = {
   },
   copyCode: async () => { await api.copyText((S.cloud || {}).code || ''); toast('已複製連線代碼。請直接貼到另一台裝置，不要用 LINE 或 Email 傳送', 5000); },
   openWidget: () => api.openWidget(),
+  cMode: (el) => { S.cEdit = el.dataset.m === 'edit' ? el.dataset.id : ''; render(); $('#view').scrollTop = 0; window.scrollTo(0, 0); },
   newCommission: () => formCommission(),
   newCommissionFor: (el) => formCommission(null, el.dataset.id),
   editC: (el) => formCommission(comm(el.dataset.id)),
@@ -5066,7 +5138,7 @@ const A = {
       }
     });
   },
-  pullImages: async () => { const p = api.pullImages(true); render(); const x = await p; toast(x.status === 'ok' ? '圖片都下載好了' : IMG_MSG[x.status] || '下載圖片失敗', 6000); },
+  pullImages: async () => { const p = api.pullImages(true); render(); const x = await p; if (!WEB()) S.imgState = x; render(); toast(x.running ? '正在同步圖片…' : IMG_MSG[x.status] || IMG_MSG.error, 6000); },
   updDownload: async () => { const r = await api.downloadUpdate(); if (!r.ok) toast(r.error, 6000); else toast('新版本已下載好'); },
   updRestart: async () => { const r = await api.restartUpdate(); if (!r.ok) toast(r.error, 5000); },
   copyPublicUrl: async () => { await api.copyText(S.db.settings.sync.url); toast('已複製公開網址'); },
@@ -5387,7 +5459,11 @@ const SCRIPT_NEEDS = [
     if (S.modal && db.book === S.db.book) { S.pendingDb = db; return; }
     adopt(db); S.syncPreview = null; renderSoon();
   });
-  // 手機版從雲端備份下載到圖片：畫面重畫一次讓圖片出來；雲端沒有圖片時提醒一次
+  // 同步到新的圖片：畫面重畫一次讓圖片出來；雲端沒有圖片時提醒一次
+  if (api.onImageState) {
+    api.imageStateGet().then((x) => { S.imgState = x; }).catch(() => {});
+    api.onImageState((x) => { S.imgState = x; window.dispatchEvent(new CustomEvent('al-images', { detail: x })); });
+  }
   window.addEventListener('al-images', (e) => {
     const x = e.detail || {};
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);

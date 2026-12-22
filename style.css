@@ -599,3 +599,18 @@ body.privacy .charcard .img img,body.privacy .charopt img{filter:blur(14px)}
 .ovmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:180px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column}
 .ovmenu[hidden]{display:none}.ovmenu .btn{border-color:transparent;background:transparent;justify-content:flex-start;text-align:left}.ovmenu .btn:hover{background:var(--hover)}
 @media (max-width:760px){.ovmenu{right:auto;left:0}}
+/* 單筆委託：瀏覽模式 */
+.cmode{min-width:180px}.cmode button{padding:0 16px}
+.vsum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;padding:16px 0}
+.vsum>div{display:flex;flex-direction:column;gap:3px;padding:0 18px;border-left:1px solid var(--line2);min-width:0}
+.vsum>div:first-child{border-left:0}.vsum b{font-size:20px}
+.vdots{display:flex;gap:4px;margin-top:5px}.vdots i{flex:1;max-width:26px;height:5px;border-radius:3px;background:var(--soft)}.vdots .past{background:var(--pri)}.vdots .cur{background:var(--warn)}
+.vthumbs{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.cview .charbody .row,.cview [data-act=editC]{display:none}
+@media (min-width:761px){.vrevb>.thumbs:has(>:only-child){flex:0 0 280px;grid-template-columns:1fr}}
+.vrev{padding:16px 0;border-top:1px solid var(--line2)}.vrev:first-of-type{border-top:0}
+.vrevb{display:flex;gap:16px;margin-top:10px}.vrevb>.thumbs{flex:3 1 0;min-width:0}.vfb{flex:2 1 0;min-width:0}.vfb p{margin:4px 0 12px;line-height:1.7;white-space:pre-wrap}
+.vdl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;line-height:1.65}.vdl dt{color:var(--mute)}.vdl dd{margin:0;white-space:pre-wrap;word-break:break-word}
+.vline{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line2)}h2+.vline{border-top:0}.vline.done>span:first-child{color:var(--mute)}
+@media (max-width:760px){.cmode{width:100%}.vsum{grid-template-columns:1fr 1fr;row-gap:14px}.vsum>div:nth-child(odd){border-left:0}.vsum b{font-size:18px}.vthumbs{grid-template-columns:repeat(2,minmax(0,1fr))}.vthumbs:has(>:only-child){grid-template-columns:1fr}.vrevb{flex-direction:column;gap:10px}}
+.vsm{display:block;font-size:12px;white-space:pre-wrap}

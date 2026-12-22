@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.8.9'; // 打包時（scripts/build-web.js）換成 package.json 的版本
+const VERSION = '1.9.0'; // 打包時（scripts/build-web.js）換成 package.json 的版本
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -209,53 +209,107 @@ async function runCloud(book) {
   // 其他裝置新增或改了委託：拉回來之後也更新 Google 表格與公開排單
   const nd = st.dbs[book];
   if (result.ok && !result.casesOnly && before !== sig(nd) && nd.settings.sync.auto && nd.settings.sync.url) scheduleSheets(book, 5000);
-  if (result.ok && !result.casesOnly) setTimeout(() => pullImages(false), 500);
+  if (result.ok && !result.casesOnly) setTimeout(() => syncImages(false), 500);
   return result;
 }
 
-// ───────── 從 Google 雲端備份下載圖片 ─────────
-// 同步只帶文字；圖片在電腦開了「備份到 Google 雲端」後會放在「ArtistLedger 備份」資料夾（路徑和帳本裡的一樣），
-// 手機缺哪張就去那裡拿（用同步的同一個 Apps Script：driveList／driveGet），下載後存在這支手機裡
+// ───────── 圖片同步（經過 Google 雲端硬碟）─────────
+// 帳本同步只帶文字；圖片放在使用者自己雲端硬碟的「ArtistLedger 備份」資料夾（路徑和帳本裡的一樣），用同步的同一個 Apps Script：
+// 這支手機加的圖，雲端還沒有就傳上去；帳本裡有、這支手機沒有的圖，就從那裡下載
 const NO_IMG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" fill="#8a8a8a" fill-opacity=".18"/><path d="M84 96h72v52H84z" fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linejoin="round"/><circle cx="104" cy="114" r="7" fill="#8a8a8a"/><path d="M88 144l22-20 14 12 12-10 18 18" fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linejoin="round"/></svg>');
-const IMG_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
-const imgState = { running: false, listAt: 0, list: null, status: '', missing: 0, got: 0 };
-async function pullImages(force) {
-  const conf = cloudConf();
-  if (!conf.url || imgState.running) return imgState;
-  const missing = [...new Set(M.BOOKS.flatMap((b) => M.allFileRefs(st.dbs[b])))].filter((r) => IMG_RE.test(r) && !st.urls.has(r));
-  imgState.missing = missing.length;
-  if (!missing.length) { imgState.status = 'ok'; return imgState; }
+const IMG_RE = /\.(png|jpe?g|jfif|gif|webp|bmp|avif|heic|heif)$/i;
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif' };
+const IMG_MAX = 30e6; // 超過 30 MB 的圖不自動傳
+const IMG_TRIES = 4;  // 雲端還沒有的圖：先每分鐘再看一次，之後改成一小時一次
+const imgState = { running: false, status: '', missing: 0, got: 0, sent: 0, big: 0, error: '' };
+const imgJob = { again: false, key: '', tries: 0, listAt: 0, timer: null };
+const imgEvent = () => window.dispatchEvent(new CustomEvent('al-images', { detail: Object.assign({}, imgState) }));
+function imgError(e) {
+  const m = String((e && e.message) || e);
+  if (/storageQuota|quota.{0,20}exceeded/i.test(m)) return 'Google 雲端硬碟空間不足，圖片傳不上去';
+  if (/DriveApp|不認得的動作|authoriz/i.test(m)) return DRIVE_OLD;
+  return m;
+}
+async function uploadBlob(path, blob, mtime) {
+  const begin = await cloudCall({ action: 'driveBegin', path, size: blob.size, mtime: mtime || Date.now() });
+  if (begin.done) return;
+  if (!begin.session) throw new Error(DRIVE_OLD);
+  for (let off = 0; off < blob.size; off += DRIVE_CHUNK) {
+    const part = blob.slice(off, Math.min(off + DRIVE_CHUNK, blob.size));
+    await cloudCall({ action: 'driveChunk', session: begin.session, offset: off, total: blob.size, data: await blobToB64(part) });
+  }
+}
+async function syncImages(force) {
+  const url = cloudConf().url;
+  if (!url) return imgState;
+  if (imgState.running) { imgJob.again = true; return imgState; }
+  const sig = () => JSON.stringify([imgState.status, imgState.missing, imgState.got, imgState.sent, imgState.error]), before = sig();
   imgState.running = true;
-  const call = async (b) => { const j = await postScript(conf.url, Object.assign({ token: conf.token }, b)); if (j.ok === false && j.error) throw new Error(j.error); return j; };
-  try {
-    if (force || !imgState.list || Date.now() - imgState.listAt > 10 * 60 * 1000) {
-      const l = await call({ action: 'driveList' });
-      imgState.list = new Map((l.files || []).map((f) => [f.path, f])); imgState.listAt = Date.now();
-    }
-    const todo = missing.map((r) => imgState.list.get(r)).filter((f) => f && f.size > 0 && f.size <= 30e6);
-    imgState.status = todo.length ? 'loading' : ([...imgState.list.keys()].some((k) => /^files\//.test(k)) ? 'notyet' : 'nobackup');
-    let n = 0;
-    for (const f of todo) {
-      const parts = [];
-      for (let off = 0; off < f.size; off += DRIVE_CHUNK) {
-        const r = await call({ action: 'driveGet', id: f.id, offset: off, length: Math.min(DRIVE_CHUNK, f.size - off) });
-        parts.push(b64ToBlob(r.data || '', 'application/octet-stream'));
-      }
-      const ext = (f.path.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
-      const blob = new Blob(parts, { type: MIME[ext.toLowerCase()] || 'image/png' });
-      const name = f.path.split('/').pop().replace(/^[0-9a-f]{8}_/, '');
-      await fileSet(f.path, { blob, name, size: blob.size, type: blob.type });
-      st.urls.set(f.path, URL.createObjectURL(blob));
-      imgState.got++; n++;
-      if (n % 3 === 0) window.dispatchEvent(new CustomEvent('al-images', { detail: Object.assign({}, imgState) }));
-    }
-    imgState.missing = missing.length - n;
-    if (imgState.status === 'loading') imgState.status = imgState.missing ? 'notyet' : 'ok';
-  } catch (e) { imgState.status = 'error'; imgState.error = e.message; }
+  try { await syncImagesRun(url, force); } catch (e) { imgState.status = 'error'; imgState.error = imgError(e); }
   imgState.running = false;
-  window.dispatchEvent(new CustomEvent('al-images', { detail: Object.assign({}, imgState) }));
+  if (force || sig() !== before) imgEvent(); // 沒有變化就不用重畫畫面
+  clearTimeout(imgJob.timer);
+  const retry = (imgState.status === 'error' || imgState.missing > 0) && imgJob.tries < IMG_TRIES;
+  if (st.config.cloud.auto && (imgJob.again || retry)) imgJob.timer = setTimeout(() => syncImages(false), imgJob.again ? 1000 : 60000);
+  imgJob.again = false;
   return imgState;
+}
+async function syncImagesRun(url, force) {
+  const refs = [...new Set(M.BOOKS.flatMap((b) => M.allFileRefs(st.dbs[b])))].filter((r) => IMG_RE.test(r) && /^files\//.test(r));
+  // 已經知道雲端有的圖記下來，沒有新圖時就不用連線
+  let known = await kvGet('cloudImgs');
+  if (!known || known.url !== url) known = { url, listed: false, paths: {} };
+  const missing = refs.filter((r) => !st.urls.has(r)), key = missing.join('|');
+  if (force || key !== imgJob.key) { imgJob.key = key; imgJob.tries = 0; }
+  let up = refs.filter((r) => st.urls.has(r) && !known.paths[r]);
+  imgState.missing = missing.length;
+  const look = missing.length && (force || imgJob.tries < IMG_TRIES || Date.now() - imgJob.listAt > 60 * 60 * 1000);
+  if (!up.length && !missing.length && !force) { imgState.status = 'ok'; imgState.error = ''; return; }
+  if (!up.length && !look && !force) return;
+  imgJob.tries++;
+  imgState.error = ''; imgState.got = 0; imgState.sent = 0; imgState.big = 0;
+  let list = new Map();
+  if (look || force || !known.listed) {
+    const l = await cloudCall({ action: 'driveList' });
+    if (!Array.isArray(l.files)) throw new Error(DRIVE_OLD);
+    list = new Map(l.files.filter((f) => f.size > 0).map((f) => [f.path, f])); imgJob.listAt = Date.now();
+    known = { url, listed: true, paths: {} };
+    for (const r of refs) if (list.has(r)) known.paths[r] = 1;
+    await kvSet('cloudImgs', known);
+    up = up.filter((r) => !known.paths[r]);
+    if (force) up = refs.filter((r) => st.urls.has(r) && !known.paths[r]);
+  }
+  // 先上傳：這支手機加的圖只有這裡有
+  let err = null, bad = 0;
+  for (const r of up) {
+    const rec = await fileGet(r);
+    if (!rec || !rec.blob || !rec.blob.size) continue;
+    if (rec.blob.size > IMG_MAX) { imgState.big++; continue; }
+    try {
+      await uploadBlob(r, rec.blob, rec.at);
+      known.paths[r] = 1; await kvSet('cloudImgs', known);
+      if (++imgState.sent % 3 === 0) imgEvent();
+    } catch (e) { err = e; if (++bad >= 2) break; } // 一張失敗先試下一張，連網路都不通就停
+  }
+  const todo = missing.map((r) => list.get(r)).filter(Boolean);
+  for (const f of todo) {
+    if (f.size > IMG_MAX) { imgState.big++; continue; }
+    const parts = [];
+    for (let off = 0; off < f.size; off += DRIVE_CHUNK) {
+      const r = await cloudCall({ action: 'driveGet', id: f.id, offset: off, length: Math.min(DRIVE_CHUNK, f.size - off) });
+      parts.push(b64ToBlob(r.data || '', 'application/octet-stream'));
+    }
+    const ext = (f.path.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+    const blob = new Blob(parts, { type: MIME[ext.toLowerCase()] || 'image/png' });
+    if (blob.size !== f.size) throw new Error('下載的圖片不完整');
+    const name = f.path.split('/').pop().replace(/^[0-9a-f]{8}_/, '');
+    await fileSet(f.path, { blob, name, size: blob.size, type: blob.type });
+    st.urls.set(f.path, URL.createObjectURL(blob));
+    imgState.missing--;
+    if (++imgState.got % 3 === 0) imgEvent();
+  }
+  if (err) throw err;
+  imgState.status = !imgState.missing ? (imgState.big ? 'big' : 'ok') : imgState.big ? 'big' : look && ![...list.keys()].some((k) => /^files\//.test(k)) ? 'nobackup' : 'notyet';
 }
 let cloudTimer = null;
 function scheduleCloud() {
@@ -344,14 +398,7 @@ async function driveBackup() {
     const info = await call({ action: 'driveInfo' });
     if (!info || !info.drive) throw new Error(DRIVE_OLD);
     const { blob, count } = await backupBlob();
-    const begin = await call({ action: 'driveBegin', path: `手機備份/繪師委託帳本-手機備份-${M.today()}.json`, size: blob.size, mtime: Date.now() });
-    if (!begin.done) {
-      if (!begin.session) throw new Error(DRIVE_OLD);
-      for (let off = 0; off < blob.size; off += DRIVE_CHUNK) {
-        const part = blob.slice(off, Math.min(off + DRIVE_CHUNK, blob.size));
-        await call({ action: 'driveChunk', session: begin.session, offset: off, total: blob.size, data: await blobToB64(part) });
-      }
-    }
+    await uploadBlob(`手機備份/繪師委託帳本-手機備份-${M.today()}.json`, blob);
     // 每份都包含全部圖片：雲端只留最近 5 份（要第 17 版同步腳本，舊腳本就先不清）
     await call({ action: 'drivePhoneTrim', keep: 5 }).catch(() => {});
     await markBackup('Google 雲端', count);
@@ -426,7 +473,7 @@ window.api = {
   },
   // 還沒下載的圖片：先放「圖片在電腦上」的灰底小圖
   fileUrl: (rel) => st.urls.get(rel) || NO_IMG,
-  pullImages: (force) => pullImages(!!force),
+  pullImages: (force) => syncImages(!!force),
   imageState: () => Object.assign({}, imgState),
   pathsOf: (files) => Array.from(files || []),
   importFiles: async (files, kind) => { const out = []; for (const f of (files || []).slice(0, 200)) if (f instanceof Blob) out.push(await importOne(f, kind)); return out; },
