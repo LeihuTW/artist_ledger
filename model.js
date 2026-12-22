@@ -532,7 +532,7 @@ function stampChanges(prev, next, now) {
     const old = new Map((prev[k] || []).map((r) => [r.id, r]));
     for (const r of (next[k] || [])) {
       const o = old.get(r.id);
-      if (!o) { r.ts = t; continue; }
+      if (!o) { r.ts = Math.max(t, (Number((next.deleted || {})[r.id]) || 0) + 1); continue; }
       const a = Object.assign({}, o, { ts: 0 }), b = Object.assign({}, r, { ts: 0 });
       // 舊紀錄的時間比現在還晚（另一台裝置時鐘走快）：新時間至少比它多 1，改動和刪除才不會被同步蓋回去
       r.ts = JSON.stringify(a) === JSON.stringify(b) ? (o.ts || t) : Math.max(t, (Number(o.ts) || 0) + 1);
@@ -577,6 +577,60 @@ function mergeDbs(local, remote) {
   out.deleted = deleted;
   for (const [y, n] of Object.entries(remote.seq || {})) out.meta.seq[y] = Math.max(out.meta.seq[y] || 0, Number(n) || 0);
   return normalizeDb(out);
+}
+
+// ───────── 三方合併 ─────────
+// 同步或畫面存檔時，兩邊可能都從同一份舊資料（base）改過：mine 是這邊改的、theirs 是另一邊改的。
+// 只有一邊改的就用那一邊；兩邊都改的逐欄合併，同一欄兩邊都改時以 mine 為準。
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const idList = (v) => Array.isArray(v) && v.every((x) => isObj(x) && x.id);
+function merge3(base, mine, theirs) {
+  if (same(mine, base)) return theirs;
+  if (same(theirs, base) || same(mine, theirs)) return mine;
+  if (isObj(mine) && isObj(theirs)) {
+    const b = isObj(base) ? base : {}, out = {};
+    for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+      const v = merge3(b[k], mine[k], theirs[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  if (idList(mine) && idList(theirs)) return mergeIds(idList(base) ? base : [], mine, theirs, merge3);
+  return mine;
+}
+// 有 id 的清單：一邊刪掉的就刪掉；但如果刪掉的那筆另一邊剛改過，以 mine 的決定為準
+function mergeIds(base, mine, theirs, each) {
+  const B = new Map(base.map((x) => [x.id, x])), T = new Map(theirs.map((x) => [x.id, x])), seen = new Set(), out = [];
+  for (const m of mine) {
+    seen.add(m.id);
+    const b = B.get(m.id), t = T.get(m.id);
+    if (t) out.push(each(b, m, t));
+    else if (!b || !same(Object.assign({}, m, { ts: 0 }), Object.assign({}, b, { ts: 0 }))) out.push(m);
+  }
+  for (const t of theirs) if (!seen.has(t.id) && !B.has(t.id)) out.push(t);
+  return out;
+}
+// 整本帳：meta 用 theirs 的；ts 讓合併過的紀錄比兩邊都新，下次同步才會送出去
+function rebaseDb(base, mine, theirs, now) {
+  const t0 = now || Date.now(), N = (v) => Number(v) || 0;
+  const bare = (r) => Object.assign({}, r, { ts: 0 });
+  const out = Object.assign({}, theirs, { deleted: Object.assign({}, theirs.deleted) });
+  for (const [id, t] of Object.entries(mine.deleted || {})) out.deleted[id] = Math.max(N(out.deleted[id]), N(t));
+  const rec = (b, m, t) => {
+    const x = merge3(b ? bare(b) : undefined, bare(m), bare(t));
+    x.ts = same(x, bare(t)) ? t.ts : same(x, bare(m)) ? Math.max(N(m.ts), N(t.ts)) : Math.max(N(m.ts), N(t.ts), t0) + 1;
+    return x;
+  };
+  for (const k of RECORDS) {
+    const ids = new Set((mine[k] || []).map((r) => r.id)), had = new Set((base[k] || []).map((r) => r.id));
+    out[k] = mergeIds(base[k] || [], mine[k] || [], theirs[k] || [], rec).map((r) => Object.assign({}, r));
+    for (const r of out[k]) if (N(out.deleted[r.id]) >= N(r.ts)) r.ts = N(out.deleted[r.id]) + 1;
+    for (const r of (theirs[k] || [])) if (had.has(r.id) && !ids.has(r.id)) out.deleted[r.id] = Math.max(N(out.deleted[r.id]), N(r.ts) + 1);
+  }
+  out.settings = merge3(base.settings, mine.settings, theirs.settings);
+  out.settingsTs = same(out.settings, theirs.settings) ? N(theirs.settingsTs) : same(out.settings, mine.settings) ? Math.max(N(mine.settingsTs), N(theirs.settingsTs)) : Math.max(N(mine.settingsTs), N(theirs.settingsTs), t0) + 1;
+  return out;
 }
 
 // ───────── 外幣與 PayPal 手續費 ─────────
@@ -646,7 +700,7 @@ const isPaypal = (m) => /paypal/i.test(String(m || ''));
 function collabOut(c) { return (Array.isArray(c.collab) ? c.collab : []).reduce((a, x) => a + (Number(x.amount) || 0), 0); }
 
 const API = {
-  BOOKS, CLIENT_STAGES, CLIENT_TERMS, swapTerms, stampChanges, syncPayload, mergeDbs, DEVICE_SETTINGS,
+  BOOKS, CLIENT_STAGES, CLIENT_TERMS, swapTerms, stampChanges, syncPayload, mergeDbs, rebaseDb, DEVICE_SETTINGS,
   DEFAULT_STAGES, DEFAULT_TYPES, DEFAULT_PAY_SOURCES, CLIENT_TYPES, CLIENT_PAY_SOURCES, accountLabel, defaultSettings, emptyDb, normalizeDb, today, parseDate, daysLeft, fmtDate,
   normRevision, revImages,
   stageOf, stageIndex, stagesFor, flowStages, normFlow, isDelivered, isActive, isWorking, paidTotal, unpaid, extraTotal, totalDue, EXTRA_LABELS, countedRevisions, progressPct,

@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const M = window.Model, Sh = window.Sheets, Cloud = window.Cloud;
-const VERSION = '1.7.5';
+const VERSION = '1.8.9'; // 打包時（scripts/build-web.js）換成 package.json 的版本
 const DBNAME = 'artist-ledger';
 
 // ───────── IndexedDB ─────────
@@ -36,14 +36,33 @@ const fileDel = (k) => tx('files', 'readwrite', (os) => os.delete(k));
 const fileKeys = () => tx('files', 'readonly', (os) => os.getAllKeys());
 
 // ───────── 狀態 ─────────
-const st = { config: null, dbs: {}, urls: new Map(), listeners: { db: [], cloud: [], sync: [], backup: [] }, cloudRunning: {} };
+const st = { config: null, dbs: {}, urls: new Map(), listeners: { db: [], cloud: [], sync: [], backup: [] }, cloudRunning: {}, epoch: 1 };
 const cur = () => st.dbs[st.config.book];
 const emit = (k, v) => st.listeners[k].forEach((fn) => { try { fn(v); } catch (e) { console.error(e); } });
 
 async function saveDb(db) {
+  db.meta.rev = Math.max((Number(db.meta.rev) || 0) + 1, Date.now()); // 每存一次換一個版號（見 putDb）
   await kvSet('db-' + db.book, JSON.parse(JSON.stringify(db)));
 }
 async function saveConfig() { await kvSet('config', st.config); }
+
+// 沒有任何一本帳用到的圖（在別台裝置刪掉的委託、刪委託人留下的圖…）：
+// 第一次發現先記下日期，30 天後還是沒用到才刪；多餘的縮圖直接刪
+async function sweepFiles() {
+  try {
+    const keep = new Set();
+    const walk = (v) => { if (typeof v === 'string') { if (v.startsWith('files/')) keep.add(v); } else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x); };
+    for (const d of Object.values(st.dbs)) walk(d);
+    const seen = (await kvGet('orphans')) || {}, next = {}, now = Date.now();
+    for (const k of (await fileKeys()) || []) {
+      if (keep.has(k)) continue;
+      const at = seen[k] || now;
+      if (now - at > 30 * 86400000) await fileDel(k); else next[k] = at;
+    }
+    await kvSet('orphans', next);
+    for (const k of (await tx('kv', 'readonly', (os) => os.getAllKeys())) || []) if (String(k).startsWith('th:') && !keep.has(String(k).slice(3))) await tx('kv', 'readwrite', (os) => os.delete(k));
+  } catch (e) { /* 清不了不影響使用 */ }
+}
 
 const ready = (async () => {
   st.config = Object.assign({ book: 'artist', cloud: { url: '', token: '', auto: true } }, (await kvGet('config')) || {});
@@ -54,6 +73,7 @@ const ready = (async () => {
     if (!raw) M.stampChanges(null, db);
     st.dbs[b] = db;
   }
+  await sweepFiles();
   // 圖片先做好網址，畫面才能同步拿到
   for (const k of (await fileKeys()) || []) {
     const rec = await fileGet(k);
@@ -68,7 +88,7 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().
 async function importOne(file, kind) {
   const id = uuid();
   const rel = ['files', kind || 'misc', M.today().slice(0, 7), `${id.slice(0, 8)}_${safeName(file.name)}`].join('/');
-  await fileSet(rel, { blob: file, name: file.name, size: file.size, type: file.type });
+  await fileSet(rel, { blob: file, name: file.name, size: file.size, type: file.type, at: Date.now() });
   st.urls.set(rel, URL.createObjectURL(file));
   return { id, file: rel, name: file.name, size: file.size, addedAt: M.today(), addedTs: Date.now(), caption: '' };
 }
@@ -156,22 +176,36 @@ async function runCloud(book) {
   st.cloudRunning[book] = true;
   emit('cloud', { book, running: true });
   let result;
-  const db = st.dbs[book];
+  // 同步要等網路好幾秒：用複本去同步，等的時候使用者存的修改最後再合併進來，不會被蓋掉
+  const start = st.dbs[book], base = JSON.parse(JSON.stringify(start)), epoch = st.epoch;
+  let db = JSON.parse(JSON.stringify(start)), cloudMeta = null;
   const sig = (d) => JSON.stringify(d.commissions) + JSON.stringify(d.clients.map((c) => [c.id, c.name, c.nickname]));
   const before = sig(db);
   try {
     const call = cloudCall;
     const cr = await Cloud.syncCases(db, { call: conf.url ? call : null, post: casePost, myName: myName(db) });
-    if (conf.url) { const r = await Cloud.syncBook(db, call); st.dbs[book] = r.db; result = Object.assign(r.result, { incoming: cr.incoming }); }
+    if (conf.url) { const r = await Cloud.syncBook(db, call); db = r.db; cloudMeta = db.meta.cloud; result = Object.assign(r.result, { incoming: cr.incoming }); }
     else result = { ok: true, casesOnly: true, incoming: cr.incoming };
   } catch (e) {
-    db.meta.cloud = Object.assign({}, db.meta.cloud || {}, { error: e.message, errorAt: new Date().toISOString() });
+    cloudMeta = Object.assign({}, db.meta.cloud || {}, { error: e.message, errorAt: new Date().toISOString() });
     result = { ok: false, error: e.message };
   }
   st.cloudRunning[book] = false;
+  let edited = false;
+  if (st.epoch === epoch) { // 同步途中匯入了備份檔：這次的結果作廢
+    const now = st.dbs[book], meta = Object.assign({}, now.meta, { seq: Object.assign({}, now.meta.seq) });
+    for (const [y, n] of Object.entries((db.meta && db.meta.seq) || {})) meta.seq[y] = Math.max(meta.seq[y] || 0, Number(n) || 0);
+    if (db.meta && 'caseError' in db.meta) meta.caseError = db.meta.caseError;
+    if (cloudMeta) meta.cloud = cloudMeta;
+    edited = (now.meta.rev || 0) !== (base.meta.rev || 0);
+    const nd0 = edited ? M.normalizeDb(M.rebaseDb(base, now, db), book) : db;
+    nd0.book = book; nd0.meta = meta; st.dbs[book] = nd0;
+  }
   await saveDb(st.dbs[book]);
   if (book === st.config.book) emit('db', JSON.parse(JSON.stringify(st.dbs[book])));
   emit('cloud', { book, running: false, result });
+  // 同步途中又改了資料：很快再同步一次，把新的修改送出去
+  if (edited && result.ok && st.config.cloud.auto) setTimeout(() => { runCloud(book); }, 5000);
   // 其他裝置新增或改了委託：拉回來之後也更新 Google 表格與公開排單
   const nd = st.dbs[book];
   if (result.ok && !result.casesOnly && before !== sig(nd) && nd.settings.sync.auto && nd.settings.sync.url) scheduleSheets(book, 5000);
@@ -301,7 +335,7 @@ async function exportBackup() {
 }
 // 備份檔直接上傳到 Google 雲端（我的雲端硬碟 › ArtistLedger 備份 › 手機備份），用同步的同一個 Apps Script
 const DRIVE_CHUNK = 8 * 1024 * 1024;
-const DRIVE_OLD = '同步腳本需要更新才能備份到 Google 雲端：請在電腦版「Google 表格同步」頁照提示更新腳本並重新部署。';
+const DRIVE_OLD = '同步腳本需要更新才能備份到 Google 雲端：請在電腦版「Google 同步」頁照提示更新腳本並重新部署。';
 async function driveBackup() {
   const conf = cloudConf();
   if (!conf.url) return { ok: false, error: '要先設定「電腦與手機同步」，才能備份到 Google 雲端' };
@@ -318,6 +352,8 @@ async function driveBackup() {
         await call({ action: 'driveChunk', session: begin.session, offset: off, total: blob.size, data: await blobToB64(part) });
       }
     }
+    // 每份都包含全部圖片：雲端只留最近 5 份（要第 17 版同步腳本，舊腳本就先不清）
+    await call({ action: 'drivePhoneTrim', keep: 5 }).catch(() => {});
     await markBackup('Google 雲端', count);
     return { ok: true, url: info.url || '' };
   } catch (e) { return { ok: false, error: e.message }; }
@@ -333,7 +369,7 @@ async function importBackup() {
     await fileSet(rel, { blob, name: rec.name, size: blob.size, type: rec.type });
     st.urls.set(rel, URL.createObjectURL(blob));
   }
-  for (const b of M.BOOKS) if (j.books[b]) { const db = M.normalizeDb(j.books[b], b); db.book = b; st.dbs[b] = db; await saveDb(db); }
+  for (const b of M.BOOKS) if (j.books[b]) { const db = M.normalizeDb(j.books[b], b); db.book = b; st.dbs[b] = db; st.epoch++; await saveDb(db); }
   return { ok: true, previous: '（手機裡原本的資料已被取代）' };
 }
 
@@ -342,8 +378,11 @@ window.api = {
   getDb: async () => { await ready; return JSON.parse(JSON.stringify(cur())); },
   putDb: async (db) => {
     await ready;
-    const prev = cur();
-    const next = M.normalizeDb(db, prev.book);
+    const prev = (db && st.dbs[db.book]) || cur();
+    // 畫面拿的是舊版（中間同步進別台的資料）：不直接蓋掉，把最新的給畫面合併後再存
+    const rev = db && db.meta && db.meta.rev;
+    if (rev && prev.meta.rev && rev !== prev.meta.rev) return { ok: false, stale: true, db: JSON.parse(JSON.stringify(prev)) };
+    const next = M.normalizeDb(JSON.parse(JSON.stringify(db)), prev.book);
     next.book = prev.book; next.meta = prev.meta;
     M.stampChanges(prev, next);
     st.dbs[prev.book] = next;
@@ -351,7 +390,7 @@ window.api = {
     scheduleCloud();
     for (const d of shareSyncUrl()) await saveDb(d);
     if (next.settings.sync.auto && next.settings.sync.url) scheduleSheets(next.book, 20000);
-    return true;
+    return { ok: true, rev: next.meta.rev };
   },
   nextCode: async () => { await ready; const c = M.nextCode(cur()); await saveDb(cur()); return c; },
   onDbChanged: (fn) => st.listeners.db.push(fn),
@@ -399,7 +438,10 @@ window.api = {
     return { ok: true };
   },
   showFile: async (rel) => { const rec = await fileGet(rel); if (rec) download(rec.name, rec.blob); return true; },
-  trashFile: async (rel) => { await fileDel(rel); const u = st.urls.get(rel); if (u) URL.revokeObjectURL(u); st.urls.delete(rel); },
+  thumbGet: async (rel) => (await kvGet('th:' + rel)) || null,
+  thumbSource: async (rel) => { const rec = await fileGet(rel); return rec && rec.blob && /\.(png|jpe?g|webp|bmp)$/i.test(rel) ? rec.blob : null; },
+  thumbPut: async (rel, bytes) => { await kvSet('th:' + rel, new Blob([bytes], { type: 'image/webp' })); return true; },
+  trashFile: async (rel) => { await fileDel(rel); await tx('kv', 'readwrite', (os) => os.delete('th:' + rel)); const u = st.urls.get(rel); if (u) URL.revokeObjectURL(u); st.urls.delete(rel); },
   missingFiles: async () => { await ready; const have = new Set((await fileKeys()) || []); return M.allFileRefs(cur()).filter((r) => !have.has(r)); },
 
   openMain: async () => true,

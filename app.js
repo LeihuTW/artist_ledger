@@ -110,8 +110,60 @@ const RISKY = /\.(exe|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|ws|msi|ms
 const isImg = (f) => f && IMG_EXT.test(f.file || '');
 // GIF 動圖：縮圖左上角標「GIF」（檔案原封保存，動畫不會被壓掉）
 // NSFW：縮圖霧化並標示（點開檢視時顯示原圖）
-const timg = (f) => `<img src="${imgUrl(f.file)}" alt="" loading="lazy"${f.nsfw ? ' class="nsfwi"' : ''}>${gifB(f)}${f.nsfw ? '<span class="nsfwb">NSFW</span>' : ''}`;
+const timg = (f) => `<img ${thumbAttr(f.file, f.size)} alt="" loading="lazy"${f.nsfw ? ' class="nsfwi"' : ''}>${gifB(f)}${f.nsfw ? '<span class="nsfwb">NSFW</span>' : ''}`;
 const gifB = (f) => (f && /\.gif$/i.test(f.file || '') ? '<span class="gifb" aria-hidden="true">GIF</span>' : '');
+// ───────── 縮圖 ─────────
+// 清單和圖庫用縮小過的圖（長邊 640），點開檢視才讀原圖。第一次捲到時才做，做好存起來下次直接用。
+const TH_MAX = 640, TH_MIN = 200 * 1024;
+const TH = new Map(); // 檔案路徑 → 縮圖網址（'' 表示做不出來，改用原圖）
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+function thumbAttr(rel, size) {
+  // GIF 要會動、SVG 和小圖本來就輕：直接用原圖；手機上還沒下載的圖也照舊顯示灰底小圖
+  const direct = !api.thumbGet || !/\.(png|jpe?g|webp|bmp)$/i.test(rel) || (size && size < TH_MIN) || (WEB() && !/^blob:/.test(imgUrl(rel)));
+  const u = direct ? imgUrl(rel) : TH.has(rel) ? (TH.get(rel) || imgUrl(rel)) : '';
+  return u ? `src="${esc(u)}"` : `src="${BLANK}" data-th="${esc(rel)}"`;
+}
+async function makeThumb(rel) {
+  if (TH.has(rel)) return;
+  let url = '';
+  try {
+    let b = await api.thumbGet(rel);
+    if (!b) {
+      const src = await api.thumbSource(rel); if (!src) throw new Error('no source');
+      const bmp = await createImageBitmap(src instanceof Blob ? src : new Blob([src]));
+      const sc = Math.min(1, TH_MAX / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * sc)); cv.height = Math.max(1, Math.round(bmp.height * sc));
+      const cx = cv.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close();
+      const out = await new Promise((r) => cv.toBlob(r, 'image/webp', 0.82));
+      b = new Uint8Array(await out.arrayBuffer());
+      cv.width = cv.height = 0;
+      api.thumbPut(rel, b).catch(() => {});
+    }
+    url = URL.createObjectURL(b instanceof Blob ? b : new Blob([b], { type: 'image/webp' }));
+  } catch (e) { /* 做不出來就用原圖 */ }
+  TH.set(rel, url);
+}
+const thQueue = []; let thBusy = 0;
+function thNext() {
+  while (thBusy < 2 && thQueue.length) {
+    const rel = thQueue.shift(); thBusy++;
+    makeThumb(rel).finally(() => {
+      thBusy--;
+      document.querySelectorAll('img[data-th]').forEach((im) => { if (im.dataset.th === rel) { im.src = TH.get(rel) || imgUrl(rel); im.removeAttribute('data-th'); } });
+      thNext();
+    });
+  }
+}
+const thSeen = new IntersectionObserver((es) => {
+  for (const e of es) {
+    if (!e.isIntersecting) continue;
+    thSeen.unobserve(e.target);
+    const rel = e.target.dataset.th; if (!rel) continue;
+    if (TH.has(rel)) { e.target.src = TH.get(rel) || imgUrl(rel); e.target.removeAttribute('data-th'); } else if (!thQueue.includes(rel)) thQueue.push(rel);
+  }
+  thNext();
+}, { rootMargin: '400px' });
+new MutationObserver((ms) => { if (ms.some((m) => m.addedNodes.length)) document.querySelectorAll('img[data-th]').forEach((im) => thSeen.observe(im)); }).observe(document.body, { childList: true, subtree: true });
 const extOf = (f) => ((f && f.name) || '').split('.').pop().slice(0, 6).toUpperCase() || 'FILE';
 const md = (d) => { const p = M.parseDate(d); return p ? `${p.getMonth() + 1}/${p.getDate()}` : ''; };
 const wk = (d) => { const p = M.parseDate(d); return p ? I18N.wk(p.getDay()) : ''; };
@@ -138,10 +190,59 @@ function toast(msg, ms = 2600) {
 async function commit(msg) {
   S.pendingDb = null; // 對話框期間收到的舊資料不再套用，以這次送出的為準
   S.db.commissions.forEach((c) => { if (c._touch) { c.updatedAt = M.today(); delete c._touch; } });
-  await api.putDb(S.db);
+  await saveDb();
   if (msg) toast(msg);
   render();
 }
+
+// ───────── 畫面資料與存檔 ─────────
+// S.base：上次從主程式拿到（或存成功）的內容。存檔時主程式那邊如果已經有更新的資料
+// （同步拉進別台裝置的修改），就用 base 做三方合併，兩邊的修改都留下來。
+let putChain = Promise.resolve();
+function saveDb() {
+  S.pendingDb = null;
+  const js = JSON.stringify(S.db), base = S.base || js;
+  S.base = js;
+  const job = async () => {
+    let put = JSON.parse(js), stale = false;
+    for (let i = 0; i < 6; i++) {
+      // 前一次存檔剛完成：版號跟著更新，才不會每次都要重新合併
+      const r = await api.putDb(put);
+      if (!r || !r.stale) {
+        if (S.db.book !== put.book) return;
+        if (stale) { put.meta.rev = r && r.rev; adopt(put); } else if (r && r.rev && S.base === js) { S.db.meta.rev = r.rev; S.base = JSON.stringify(S.db); }
+        return;
+      }
+      stale = true;
+      put = Object.assign(M.rebaseDb(JSON.parse(base), JSON.parse(js), r.db), { book: put.book });
+    }
+    throw new Error('資料一直在變動，請再存一次');
+  };
+  const p = putChain.then(job);
+  putChain = p.catch(() => {});
+  return p;
+}
+// 換上新的資料：同一筆紀錄沿用原本的物件，開著的對話框、等待中的動作拿的還是有效的那一筆；
+// 畫面上有還沒存的修改也合併進來。fresh＝整本換掉（切換帳本、還原）
+function adopt(db, fresh) {
+  if (!db) return;
+  const old = S.db;
+  if (fresh || !old || old.book !== db.book) { S.db = db; S.pendingDb = null; S.base = JSON.stringify(db); return; }
+  const base = JSON.stringify(db);
+  if (S.base && JSON.stringify(old) !== S.base) db = M.rebaseDb(JSON.parse(S.base), old, db);
+  const into = (o, n) => { if (o === n) return o; for (const k of Object.keys(o)) delete o[k]; return Object.assign(o, n); };
+  for (const k of ['clients', 'commissions', 'events']) {
+    const had = new Map((old[k] || []).map((r) => [r.id, r]));
+    db[k] = (db[k] || []).map((r) => { const o = had.get(r.id); return !o ? r : JSON.stringify(o) === JSON.stringify(r) ? o : into(o, r); });
+  }
+  db.settings = into(old.settings, db.settings);
+  into(old, db);
+  S.base = base; S.pendingDb = null;
+}
+// 正在畫面上的欄位打字時先不要重畫（游標會跑掉），離開欄位後再補
+const typing = () => { const a = document.activeElement; return !!a && a.matches('#view input:not([type=checkbox]):not([type=radio]):not([type=button]),#view textarea'); };
+function renderSoon() { if (typing()) { S.needRender = true; sideStatus(); } else render(); }
+document.addEventListener('focusout', () => setTimeout(() => { if (S.needRender && !S.modal && !typing()) render(); }, 150));
 function touch(c) { c._touch = true; }
 
 // ───────── 路由 ─────────
@@ -188,6 +289,7 @@ async function setLangUi(l, quiet) {
 
 function render() {
   if (!S.db) return;
+  S.needRender = false;
   document.body.classList.toggle('privacy', PV());
   const r = route();
   const views = { overview: vOverview, c: vCommission, clients: () => vClients(false), friends: () => vClients(true), client: vClient, payments: vPayments, calendar: vCalendar, gallery: vGallery, sync: vSync, settings: vSettings, more: vMore, mycard: vMyCard, about: vAbout };
@@ -203,6 +305,7 @@ function render() {
   render._last = location.hash;
   sideStatus();
   if (r.name === 'mycard') afterRenderCard();
+  if (r.name === 'settings') { const b = $('.settabs'), on = b && b.querySelector('.on'); if (on) b.scrollLeft = on.offsetLeft - b.offsetLeft - (b.clientWidth - on.offsetWidth) / 2; } // 手機：選到的頁籤捲到看得見的位置
   quickRoutes(r);
 }
 
@@ -236,7 +339,7 @@ function sideStatus() {
   const bk = !S.db.settings.backupFolders.length ? '⚠ 尚未設定備份'
     : S.backupRunning ? '備份中…'
       : m.lastBackup ? `上次備份：${new Date(m.lastBackup.at).toLocaleString(LOC(), { hour12: false })}` : '尚未備份';
-  const up = m.update && m.update.newer && m.update.latest ? `<br><a href="#/settings" class="side-up">● 有新版本 v${esc(m.update.latest.version)}</a>` : '';
+  const up = m.update && m.update.newer && m.update.latest ? `<br><a href="#/settings/about" class="side-up">● 有新版本 v${esc(m.update.latest.version)}</a>` : '';
   const cm = S.db.meta.cloud;
   const cloud = !S.cloud || !S.cloud.effective || !S.cloud.effective.url ? '' : S.cloudRunning ? '<br>手機同步中…'
     : cm && cm.error ? `<br><span class="side-err">手機同步失敗</span>` : cm && cm.at ? `<br>手機同步：${esc(new Date(cm.at).toLocaleString(LOC(), { hour12: false }))}` : '';
@@ -370,7 +473,8 @@ function trashInfoHtml() {
   const t = S.trashInfo;
   if (!S.trashLoading) { S.trashLoading = true; api.trashInfo().then((x) => { S.trashInfo = x; const el = $('#trashInfo'); if (el) el.innerHTML = tr(trashInfoHtml()); }).catch(() => {}).finally(() => { setTimeout(() => { S.trashLoading = false; }, 3000); }); }
   if (!t) return escT('讀取中…');
-  return `${esc(t.dir)}<br>${t.files ? `${t.files} 個檔案，共 ${sizeTxt(t.bytes)}` : '目前是空的'}`;
+  const old = t.old || [];
+  return `${esc(t.dir)}<br>${t.files ? `${t.files} 個檔案，共 ${sizeTxt(t.bytes)}` : '目前是空的'}${old.length ? `<div class="oldrest"><b>還原備份前留下的舊資料</b><p class="hint">每次「從備份還原」都會把當時的資料整包留著，不會自動刪除。確定用不到了再清掉。</p>${old.map((d) => `<div>${esc(new Date(d.at).toLocaleString(LOC(), { hour12: false }))}｜${sizeTxt(d.bytes)}</div>`).join('')}<button class="btn sm danger" data-act="dropOldRestores">刪除這些舊資料</button></div>` : ''}`;
 }
 
 // 修改過程的一個版本：繪師傳的圖（可以多張）、委託人註記後回傳的圖
@@ -498,8 +602,8 @@ function vOverview() {
       if (same) { same.items.push(...list.filter((c) => c.closed)); same.merged = true; }
       else cols.push({ id: '__closed', name: '結案', items: list.filter((c) => c.closed) });
     }
-    body = `<div class="board" style="grid-template-columns:repeat(${cols.length},minmax(150px,1fr))">${cols.map((col) => `
-      <section class="colm" data-stage="${col.id}"${col.merged ? ' data-merged="1"' : ''} aria-label="${esc(col.name)}">
+    body = `<div class="board" style="grid-template-columns:${cols.map((x) => (x.items.length ? 'minmax(150px,1fr)' : '46px')).join(' ')}">${cols.map((col) => `
+      <section class="colm${col.items.length ? '' : ' none'}" data-stage="${col.id}"${col.merged ? ' data-merged="1"' : ''} aria-label="${esc(col.name)}">
         <div class="colm-h">${esc(col.name)}<span>${col.items.length}</span></div>
         ${col.items.map(cardHtml).join('')}
       </section>`).join('')}</div>
@@ -521,10 +625,11 @@ function vOverview() {
     <div><h1>委託總覽</h1><div class="sub">${now.getFullYear()} 年 ${now.getMonth() + 1} 月</div></div>
     <div class="row">
       <label class="search"><span aria-hidden="true">🔍</span><input type="search" data-input="q" value="${esc(v.q)}" placeholder="搜尋委託人、暱稱、編號、項目" aria-label="搜尋"></label>
+      <div class="ovmore"><button type="button" class="btn" data-act="overMore" aria-haspopup="true" aria-expanded="false">更多 ▾</button><div class="ovmenu" hidden>
       <button class="btn" data-act="exportXlsx">匯出 Excel</button>
       <button class="btn" data-act="exportCsv">匯出 CSV</button>
       <button class="btn" data-act="importTable" title="從 Google 表格或 Excel 一次匯入很多筆委託">從表格匯入</button>
-      <button class="btn" data-act="followCase" title="貼上對方給的共享個案網址，雙方同步進度與對話">加入共享個案</button>
+      <button class="btn" data-act="followCase" title="貼上對方給的共享個案網址，雙方同步進度與對話">加入共享個案</button></div></div>
       <button class="btn pri" data-act="newCommission">＋ 新增委託</button>
     </div>
   </div>
@@ -618,7 +723,7 @@ function vCommission(id) {
   </ol>
   <div class="row" style="justify-content:flex-end;margin-top:4px">${CLIENT() && cl
     ? `<button class="btn sm ghost" data-act="editFlow" data-id="${cl.id}" title="每位繪師的流程不一樣時，可以替這位繪師另外排順序">${cl.flow ? `↕ ${esc(nickOf(cl))} 的流程（已自訂）` : `↕ 調整 ${esc(nickOf(cl))} 的進度順序`}</button>`
-    : `<a href="#/settings" class="sub" style="font-size:12px">↕ 調整進度順序</a>`}</div>
+    : `<a href="#/settings/work" class="sub" style="font-size:12px">↕ 調整進度順序</a>`}</div>
 
   <div class="split mt">
     <div class="main">
@@ -698,7 +803,7 @@ function vCommission(id) {
           </div>`).join('')}</div>
         ${dropZone('source', c.id, '＋ 拖曳原檔到這裡，或點選選檔')}
         <div class="mt hint">${!set.backupFolders.length
-          ? '<span class="badc">⚠ 還沒有設定備份資料夾</span>，原檔目前只存在這台電腦。<a href="#/settings">前往設定備份</a>'
+          ? '<span class="badc">⚠ 還沒有設定備份資料夾</span>，原檔目前只存在這台電腦。<a href="#/settings/data">前往設定備份</a>'
           : newSince ? `<span class="warnc">有 ${newSince} 個新檔案還沒備份</span>，會在一分鐘內自動備份。<button class="btn sm" data-act="runBackup">立即備份</button>`
             : `✓ 已備份到 ${set.backupFolders.length} 個位置（${lastBk ? new Date(lastBk.at).toLocaleString(LOC(), { hour12: false }) : ''}）`}</div>
       </section>`}
@@ -1238,14 +1343,14 @@ function vGallery() {
     || (total ? '<div class="panel empty mt">沒有符合搜尋條件的作品。</div>' : '<div class="panel empty mt">還沒有作品。在單筆委託的「完成作品」加入完稿圖就會出現在這裡。</div>')}`;
 }
 
-// ───────── Google 表格同步 ─────────
+// ───────── Google 同步 ─────────
 // 連線代碼輸入框下方的即時檢查（自動去掉空白換行，告訴使用者哪裡不對）
 function codeHint(v) {
   const c = Cloud.checkCode(v);
   if (c.kind === 'empty') return escT('建議按「貼上」或掃 QR code，不要用手打：代碼很長，打錯一個字就連不上。');
   if (c.kind === 'ok') return `<span class="okc">✓ ${escT('代碼正確，按「連線」就好')}</span>`;
   if (c.kind === 'short') return `<span class="warnc">${escT('代碼不完整或有打錯的字（AL1- 後面那一長串要一字不漏）。請回到另一台裝置按「複製」，再按這裡的「貼上」；手機可以直接掃 QR code。')}</span>`;
-  if (c.kind === 'url') return `<span class="warnc">${escT('這是同步腳本的網址，不是連線代碼。連線代碼在已設定好的那台裝置「Google 表格同步」頁，AL1- 開頭。如果這是你第一台設定的裝置，請改選上面的「① 這是我第一台設定的裝置」。')}</span>`;
+  if (c.kind === 'url') return `<span class="warnc">${escT('這是同步腳本的網址，不是連線代碼。連線代碼在已設定好的那台裝置「Google 同步」頁，AL1- 開頭。如果這是你第一台設定的裝置，請改選上面的「① 這是我第一台設定的裝置」。')}</span>`;
   return `<span class="warnc">${escT('這不是連線代碼：連線代碼是 AL1- 開頭的一長串英數字。')}</span>`;
 }
 function updCodeHint(inp) {
@@ -1281,7 +1386,7 @@ function showSyncWhy() {
   if (!e) { alertBox('目前沒有同步失敗', '最近一次同步已經成功，不用處理。'); return; }
   const ex = Sheets.explainSyncError(e.message);
   if (Sheets.needsScriptUpdate(e.message)) { scriptUpdateGuide(`${I18N.L('錯誤訊息')}：${e.message}\n${I18N.L(ex.cause)}`, 'sync'); return; }
-  alertBox('Google 表格同步失敗的原因', `${I18N.L('錯誤訊息')}：${e.message}\n\n${I18N.L('可能原因：')}${I18N.L(ex.cause)}\n\n${I18N.L('怎麼處理：')}${I18N.L(ex.fix)}\n\n${I18N.L('資料都存在這台電腦裡，同步失敗不會讓資料遺失。')}`);
+  alertBox('Google 同步失敗的原因', `${I18N.L('錯誤訊息')}：${e.message}\n\n${I18N.L('可能原因：')}${I18N.L(ex.cause)}\n\n${I18N.L('怎麼處理：')}${I18N.L(ex.fix)}\n\n${I18N.L('資料都存在這台電腦裡，同步失敗不會讓資料遺失。')}`);
 }
 function vSync() {
   const s = S.db.settings.sync, m = S.db.meta, pp = S.db.settings.publicPage;
@@ -1292,7 +1397,7 @@ function vSync() {
   const status = S.syncRunning ? '同步中…'
     : m.lastSyncError ? `<span class="badc">上次同步失敗</span>：${esc(m.lastSyncError.message)}`
       : m.lastSync ? `✓ 上次同步：${new Date(m.lastSync).toLocaleString(LOC(), { hour12: false })}` : '還沒同步過';
-  return `<div class="between"><h1>Google 表格同步</h1><div class="row">
+  return `<div class="between"><h1>Google 同步</h1><div class="row">
     ${m.sheetUrl ? `<button class="btn" data-act="ext" data-url="${esc(m.sheetUrl)}">開啟 Google 表格 ↗</button>` : ''}
     <button class="btn" data-act="exportXlsx">匯出 Excel</button>
     ${s.url ? `<button class="btn pri" data-act="runSync" ${S.syncRunning ? 'disabled' : ''}>更新工作表</button>` : ''}</div></div>
@@ -1363,7 +1468,7 @@ function vSync() {
 // 手機掉了怎麼辦（連線代碼外流時也照這個做）
 const LOST_HELP = `<details class="casehelp"><summary>手機掉了怎麼辦？</summary>
   <ol>
-    <li>在電腦版「Google 表格同步」頁，同步密碼旁按「重新產生」。</li>
+    <li>在電腦版「Google 同步」頁，同步密碼旁按「重新產生」。</li>
     <li>按「複製同步腳本」，回到 Apps Script 全部刪掉後貼上。</li>
     <li>在 Apps Script 按「部署 › 管理部署作業」，按鉛筆圖示「編輯」，版本選「新版本」，按「部署」（網址不會變）。</li>
     <li>其他還要用的裝置，重新掃 QR code 或輸入新的連線代碼。</li>
@@ -1495,7 +1600,7 @@ function scriptUpdateGuide(reason, retry) {
       <li class="gstep"><details class="gtrouble"><summary>執行時出現「曾嘗試執行 setupDriveBackup，但無法順利儲存」？</summary>
         <div class="sbody">這代表程式碼沒有存檔成功，照順序試：
           <ol>
-            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v13 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
+            <li><b>檢查有沒有貼完整：</b>捲到程式碼最下面，最後一行應該是「<span class="mono">// ===== 繪師委託帳本同步腳本 v${SCRIPT_VER} 到這裡結束</span>…」。不是的話，回到第 1 步重新複製，再 Ctrl+A、Ctrl+V 貼一次。</li>
             <li><b>只留一個程式檔：</b>左側「檔案」如果除了「程式碼.gs」還有其他 .gs 檔（例如之前貼過的舊版），把其他檔案按 ⋮ › 刪除，只留一個。</li>
             <li><b>先存檔再執行：</b>按 💾（或 Ctrl+S），等上方顯示已儲存、沒有紅色錯誤列，再選 setupDriveBackup 按執行。</li>
             <li><b>同時登入多個 Google 帳號：</b>瀏覽器登入好幾個 Google 帳號時，Apps Script 常常存不了檔。開一個<b>無痕視窗</b>，只登入放試算表的那個帳號，再打開 Apps Script 做一次。</li>
@@ -1532,9 +1637,9 @@ function cloudTokenHelp() {
   const fromCode = !!(c.url && c.token);
   const sameBook = Object.values(c.books || {}).some((b) => b.url && b.token && b.token === c.token && Sheets.checkExecUrl(b.url).url === Sheets.checkExecUrl(c.url).url);
   let body;
-  if (WEB()) body = `<b>這支手機的連線代碼是舊的。</b>電腦那邊按過「重新產生」同步密碼，腳本已經換成新密碼，手機還拿著舊的。<br>請打開電腦版「Google 表格同步」頁，按「顯示 QR code」用下面的按鈕重新掃描，或複製新的連線代碼貼在下面：
+  if (WEB()) body = `<b>這支手機的連線代碼是舊的。</b>電腦那邊按過「重新產生」同步密碼，腳本已經換成新密碼，手機還拿著舊的。<br>請打開電腦版「Google 同步」頁，按「顯示 QR code」用下面的按鈕重新掃描，或複製新的連線代碼貼在下面：
       <div class="row mt"><button class="btn sm pri" data-act="qrScan">重新掃描 QR code</button></div><div class="mt">${codeForm()}</div>`;
-  else if (fromCode && !sameBook) body = `<b>這台電腦的連線代碼是舊的。</b>這台電腦是用連線代碼接上的，設定同步的那台電腦後來重新產生過同步密碼。請到那台電腦的「Google 表格同步」頁複製新的連線代碼，貼在下面：<div class="mt">${codeForm()}</div>`;
+  else if (fromCode && !sameBook) body = `<b>這台電腦的連線代碼是舊的。</b>這台電腦是用連線代碼接上的，設定同步的那台電腦後來重新產生過同步密碼。請到那台電腦的「Google 同步」頁複製新的連線代碼，貼在下面：<div class="mt">${codeForm()}</div>`;
   else body = `<b>Apps Script 裡的同步密碼和這台電腦的不一樣。</b>如果剛按過「重新產生」，請按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。<br>部署好之後，<b>手機要重新貼一次這台電腦的新連線代碼</b>（或重新掃描下面的 QR code）。<div class="row mt"><button class="btn sm pri" data-act="copyScript">複製同步腳本</button></div>`;
   return `<div class="warnpanel synchelp" style="padding:12px 16px;line-height:1.75">${body}</div>`;
 }
@@ -1574,7 +1679,7 @@ function setupPanel() {
     </ol>
     <p class="hint" style="margin:0">「所有人」的意思是知道網址的人可以呼叫這個腳本，但沒有同步密碼就不能寫入你的資料。</p>` : ''}
     ${path === 'join' ? `<ol class="ssteps">
-      ${step(1, false, '在已經設定好的那台裝置找到連線代碼', '打開那台電腦的<b>「Google 表格同步」</b>頁，最上方「已連上你的 Google 試算表」區塊裡有<b>連線代碼</b>（<span class="mono">AL1-</span> 開頭）和 QR code。')}
+      ${step(1, false, '在已經設定好的那台裝置找到連線代碼', '打開那台電腦的<b>「Google 同步」</b>頁，最上方「已連上你的 Google 試算表」區塊裡有<b>連線代碼</b>（<span class="mono">AL1-</span> 開頭）和 QR code。')}
       ${WEB() ? step(2, false, '用這支手機掃 QR code', '<button class="btn sm pri" data-act="qrScan">掃描 QR code 連線</button> <span class="hint">或用手機相機直接掃電腦上的 QR code。</span>') : ''}
       ${step(WEB() ? 3 : 2, false, WEB() ? '或貼上連線代碼' : '把連線代碼貼到這裡', codeForm())}
     </ol>` : ''}
@@ -1601,7 +1706,7 @@ function connectedPanel() {
     ${!WEB() ? `<div class="qrbox col">
       <h3 style="margin:0">連接手機或另一台電腦</h3>
       <ol class="guide" style="margin:0">
-        <li><b>手機</b>：用手機瀏覽器打開 <span class="mono">${esc((S.info && S.info.webUrl) || 'https://leihutw.github.io/artist_ledger/')}</span>，到「Google 表格同步」選「另一台裝置已經設定好了」，按「掃描 QR code 連線」掃下面的 QR code（也可以直接用手機相機掃）。</li>
+        <li><b>手機</b>：用手機瀏覽器打開 <span class="mono">${esc((S.info && S.info.webUrl) || 'https://leihutw.github.io/artist_ledger/')}</span>，到「Google 同步」選「另一台裝置已經設定好了」，按「掃描 QR code 連線」掃下面的 QR code（也可以直接用手機相機掃）。</li>
         <li><b>另一台電腦</b>：在那台電腦的這一頁選「另一台裝置已經設定好了」，貼上下面的連線代碼。</li>
       </ol>
       ${PV() ? '<div class="sub">隱私模式中不顯示 QR code 和連線代碼（避免直播或截圖外流）</div>' : `${codeRow('這台電腦的連線代碼')}
@@ -1617,31 +1722,40 @@ function connectedPanel() {
 
 const GDRIVE = 'gdrive:'; // 備份位置清單裡代表 Google 雲端
 // ───────── 設定與備份 ─────────
+// 設定頁的分類：網址 #/settings/分類；沒寫就用上次看的那一類
+const SET_TABS = [['gen', '一般'], ['work', '委託與進度'], ['money', '收款'], ['data', '備份與資料'], ['about', '版本與關於']];
+function setTab() {
+  const id = route().id;
+  if (SET_TABS.some(([k]) => k === id)) S.view.setTab = id;
+  return S.view.setTab || 'gen';
+}
 function vSettings() {
   const set = S.db.settings, lb = S.db.meta.lastBackup, info = S.info || {};
   const hasGd = set.backupFolders.includes(GDRIVE);
   const used = (sid) => S.db.commissions.filter((c) => c.stageId === sid).length;
+  const tab = setTab(), at = (c) => (c === tab ? '' : ' hidden');
   return `<h1>設定與備份</h1>
-  <div class="split mt">
+  <div class="seg settabs mt" role="group" aria-label="設定分類">${SET_TABS.map(([k, t]) => `<button type="button" data-act="setTab" data-v="${k}" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}">${t}</button>`).join('')}</div>
+  <div class="split mt setpage">
     <div class="main">
-      <section class="panel col">
+      <section class="panel col" data-cat="gen"${at('gen')}>
         <h2>外觀</h2>
         <div class="seg" role="group" aria-label="語言 Language" style="max-width:440px">${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-act="lang" data-v="${k}" class="${langPref() === k ? 'on' : ''}" aria-pressed="${langPref() === k}">${esc(v)}</button>`).join('')}</div>
         <div class="seg theme-seg" role="group" aria-label="外觀">${Object.entries(THEMES).map(([k, v]) => `<button type="button" data-act="theme" data-v="${k}" class="${themePref() === k ? 'on' : ''}" aria-pressed="${themePref() === k}">${v}</button>`).join('')}</div>
         <h3 class="sub" style="font-weight:500;margin:4px 0 0">畫面大小</h3>
         <div class="seg" role="group" aria-label="畫面大小" style="max-width:560px">${ZOOM_LIST.map(([k, v]) => `<button type="button" data-act="zoom" data-v="${k}" class="${zoomPref() === k ? 'on' : ''}" aria-pressed="${zoomPref() === k}">${v}</button>`).join('')}</div>
       </section>
-      ${WEB() ? `<section class="panel col">
+      ${WEB() ? `<section class="panel col" data-cat="data"${at('data')}>
         <h2>備份</h2>
-        <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 表格同步頁），文字資料就會存一份在你的 Google 試算表。圖片會從電腦的 Google 雲端備份下載（見下方）；也可以定期匯出備份檔存到雲端硬碟。</p>
+        <p class="hint" style="margin:0">手機版的資料存在這支手機的瀏覽器裡。建議設定「電腦與手機同步」（在 Google 同步頁），文字資料就會存一份在你的 Google 試算表。圖片會從電腦的 Google 雲端備份下載（見下方）；也可以定期匯出備份檔存到雲端硬碟。</p>
         ${imgPanel()}
         <div class="row"><button class="btn pri" data-act="runBackup">匯出備份檔（含圖片）</button><button class="btn" data-act="mobileDrive" ${S.backupRunning ? 'disabled' : ''}>${S.backupRunning ? '上傳中…' : '備份到 Google 雲端'}</button><button class="btn" data-act="restore">從備份檔還原…</button><button class="btn" data-act="checkMissing">檢查遺失的附件</button></div>
         <p class="hint" style="margin:0">「備份到 Google 雲端」會把備份檔（含圖片）上傳到你的雲端硬碟「ArtistLedger 備份 › 手機備份」，需要先設定電腦與手機同步。要還原時，從雲端硬碟下載那個檔案，再按「從備份檔還原」。</p>
         ${S.db.meta.lastBackup ? `<div class="sub">上次匯出：${esc(new Date(S.db.meta.lastBackup.at).toLocaleString(LOC(), { hour12: false }))}</div>` : ''}
-      </section>` : `<section class="panel col">
+      </section>` : `<section class="panel col" data-cat="data"${at('data')}>
         <div class="between"><h2>備份</h2><div class="row"><button class="btn" data-act="addBackup">＋ 本機資料夾</button>${hasGd ? '' : '<button class="btn" data-act="addDriveBackup">＋ Google 雲端</button>'}<button class="btn pri" data-act="runBackup" ${set.backupFolders.length && !S.backupRunning ? '' : 'disabled'}>${S.backupRunning ? '備份中…' : '立即備份'}</button></div></div>
         <p class="hint">備份會複製全部資料、修改過程圖、成品圖、設定圖和繪圖原檔。建議設兩個位置：<br>
-          ① <b>Google 雲端</b>：直接上傳到你的雲端硬碟（我的雲端硬碟 › ArtistLedger 備份），用的是「Google 表格同步」同一個腳本，不用另外裝軟體；<br>
+          ① <b>Google 雲端</b>：直接上傳到你的雲端硬碟（我的雲端硬碟 › ArtistLedger 備份），用的是「Google 同步」同一個腳本，不用另外裝軟體；<br>
           ② 外接硬碟或另一顆硬碟（也可以選 Google 雲端硬碟電腦版的資料夾）。<br>每次修改資料一分鐘後、開機時、和每 6 小時會自動備份；只複製有變動的檔案。</p>
         ${set.backupFolders.map((f) => {
           const r = lb && lb.results.find((x) => x.folder === f);
@@ -1657,7 +1771,7 @@ function vSettings() {
         <p class="hint" style="margin:0">繪師帳和委託者帳會一起備份到同一個位置。</p>
       </section>`}
 
-      <section class="panel col">
+      <section class="panel col" data-cat="work"${at('work')}>
         <div class="between"><h2>進度階段</h2><button class="btn" data-act="addStage">＋ 新增階段</button></div>
         <p class="hint">${CLIENT() ? '可以改名、調整順序、增減。設為「已交付」的階段代表已經收到完稿，不會再跳交稿提醒。這裡是預設順序；某位繪師的流程不一樣，到他的資料卡或委託頁按「↕ 調整」另外排。' : '可以改名、調整順序、增減。「公開分組」決定這個階段在公開排單上歸類為準備中、製作中或已交付；設為「已交付」的階段不會再跳死線提醒。'}</p>
         ${set.stages.map((s, i) => `<div class="row strow" style="flex-wrap:nowrap">
@@ -1669,7 +1783,7 @@ function vSettings() {
           <button class="btn sm ghost danger" style="min-width:56px" data-act="delStage" data-id="${s.id}" ${set.stages.length <= 1 ? 'disabled' : ''}>刪除</button></div>`).join('')}
       </section>
 
-      ${CLIENT() ? '' : `<section class="panel col">
+      ${CLIENT() ? '' : `<section class="panel col" data-cat="work"${at('work')}>
         <div class="between"><h2>價目表（方案範本）</h2><button class="btn" data-act="addTpl">＋ 新增方案</button></div>
         <p class="hint" style="margin:0">新增委託時選一個方案，就會自動帶入類型、價格、免費修改次數、規格、授權和公開方式；填了「製作天數」還會自動算出死線。也可以在單筆委託按「存成方案」。</p>
         ${set.priceTemplates.map((t) => `<div class="tpl">
@@ -1689,7 +1803,7 @@ function vSettings() {
       </section>`}
     </div>
     <div class="aside">
-      <section class="panel col">
+      <section class="panel col" data-cat="gen"${at('gen')}>
         <h2>死線與提醒</h2>
         <label class="f">「即將到期」的範圍（天）<input type="number" min="1" max="120" data-chg="upcomingDays" value="${set.upcomingDays}"></label>
         <label class="f">提前幾天跳通知（用逗號分隔）<input type="text" data-chg="reminderDays" value="${esc(set.reminderDays.join(', '))}"></label>
@@ -1702,7 +1816,7 @@ function vSettings() {
           ${known ? '' : `<input type="text" data-chg="currency" value="${esc(set.currency)}" placeholder="輸入貨幣符號" aria-label="自訂貨幣符號" style="margin-top:6px">`}</label>`;
         })()}
       </section>
-      <section class="panel col">
+      <section class="panel col" data-cat="money"${at('money')}>
         <h2>收款帳戶</h2>
         <p class="hint" style="margin:0">記錄錢收到哪裡，方便對帳。<b>建議只寫銀行名稱和末五碼</b>，不要存完整帳號。</p>
         ${set.payAccounts.map((a) => `<div class="row" style="flex-wrap:nowrap">
@@ -1723,7 +1837,7 @@ function vSettings() {
           <span class="hint" style="margin:0">預設是 PayPal 台灣商家跨境收款：4.4% ＋ 固定費（US$0.30、¥40、€0.35、£0.20、HK$2.35、NT$10），收到後換成台幣再扣約 4% 匯差（2026-05-28 公布）。人民幣 PayPal 沒有公布固定費，需要的話自己填。</span></div>`; })()}
         <div class="f">款項項目選項<span class="hint" style="margin:0">記一筆時可以直接點選。小費、修圖費、加購、急件費、修改加價會自動算成「額外加收」，加到總額。</span>${chipEditor('payLabels', set.payLabels, '新增項目')}</div>
       </section>
-      <section class="panel col" style="gap:4px">
+      <section class="panel col" style="gap:4px" data-cat="gen"${at('gen')}>
         <h2 style="margin-bottom:6px">${CLIENT() || WEB() ? '顯示' : '小工具與啟動'}</h2>
         ${CLIENT() || WEB() ? '' : `<label class="chk"><input type="checkbox" data-chg="widgetOnTop" ${set.widgetOnTop ? 'checked' : ''}> 小工具固定在最上層</label>
         <label class="chk"><input type="checkbox" data-chg="autostart" ${set.autostart ? 'checked' : ''}> 開機時自動開啟小工具</label>`}
@@ -1731,24 +1845,24 @@ function vSettings() {
         <label class="chk"><input type="checkbox" data-chg="privacyMode" ${set.privacyMode ? 'checked' : ''}> 隱私模式（直播、截圖時把名字、金額、圖片打碼，通知也會打碼）</label>
         ${CLIENT() ? '' : `<label class="chk"><input type="checkbox" data-chg="noFileTips" ${set.noFileTips ? 'checked' : ''}> 不提醒放圖檔（看板和清單不顯示「缺繪圖原檔」，交付、結案時也不提醒放原檔和完成作品）</label>`}
       </section>
-      ${info.portable ? `<section class="panel col">
+      ${info.portable ? `<section class="panel col" data-cat="data"${at('data')}>
         <h2>免安裝版</h2>
         <p class="hint" style="margin:0">資料存在程式資料夾裡的 <span class="mono">data</span>。整個資料夾複製到隨身碟或其他電腦就能直接用，資料會跟著走。</p>
         <p class="hint" style="margin:0">免安裝版沒有開始功能表捷徑，Windows 可能不會顯示死線通知。按下面的按鈕建立捷徑就能收到通知（搬移資料夾後要再按一次）。</p>
         <button class="btn" data-act="createShortcuts">建立桌面與開始功能表捷徑</button>
       </section>` : ''}
-      ${WEB() ? '' : `<section class="panel col">
+      ${WEB() ? '' : `<section class="panel col" data-cat="data"${at('data')}>
         <h2>資料位置</h2>
         <div class="mono" style="word-break:break-all">${esc(info.dataDir || '')}</div>
         <div class="row"><button class="btn" data-act="openDataDir">開啟資料夾</button><button class="btn" data-act="changeDataDir">搬移到其他位置…</button></div>
       </section>`}
-      ${WEB() || !api.trashInfo ? '' : `<section class="panel col">
+      ${WEB() || !api.trashInfo ? '' : `<section class="panel col" data-cat="data"${at('data')}>
         <h2>已刪除的檔案</h2>
-        <p class="hint" style="margin:0">在程式裡刪除的圖和附件，會先移到資料夾裡的 <span class="mono">_removed</span>（依刪除日期分資料夾），<b>30 天後自動清掉</b>。刪錯了可以在這裡找回來；想馬上釋放空間就按「永久清空」。之後備份時，備份資料夾裡的同一個檔也會一起刪掉。</p>
+        <p class="hint" style="margin:0">在程式裡刪除的圖和附件，會先移到資料夾裡的 <span class="mono">_removed</span>（依刪除日期分資料夾），<b>30 天後自動清掉</b>。沒有任何委託或名冊用到的附件，放了 7 天也會自動移到這裡。刪錯了可以在這裡找回來；想馬上釋放空間就按「永久清空」。之後備份時，備份資料夾裡的同一個檔也會一起刪掉。</p>
         <div id="trashInfo" class="mono" style="word-break:break-all">${trashInfoHtml()}</div>
         <div class="row"><button class="btn" data-act="openTrash">開啟已刪除的檔案</button><button class="btn danger" data-act="emptyTrash">永久清空</button></div>
       </section>`}
-      <section class="panel" style="line-height:1.8">
+      <section class="panel" style="line-height:1.8" data-cat="about"${at('about')}>
         <h2>關於</h2>
         <div class="mt">繪師委託帳本 v${esc(info.version || '')}${WEB() ? '（手機版）' : ''}｜目前：${CLIENT() ? '委託者帳' : '繪師帳'}</div>
         <div>製作人 肯茲｜<a href="#/about">關於開發者 →</a></div>
@@ -1756,7 +1870,7 @@ function vSettings() {
         <div class="row mt"><button class="btn sm" data-act="exportDiag">匯出診斷資訊</button><button class="btn sm" data-act="runWizard">重新執行首次設定</button></div>
         <p class="hint" style="margin:6px 0 0">回報問題時請寄「診斷資訊」檔，裡面只有版本、設定和錯誤紀錄，不含委託人資料。<b>請不要直接寄整個資料夾。</b></p>
       </section>
-      ${WEB() ? '<section class="panel col"><h2>版本更新</h2><p class="hint" style="margin:0">手機版打開時會自動更新到最新版本，不用重新安裝。</p></section>' : `<section class="panel col">
+      ${WEB() ? `<section class="panel col" data-cat="about"${at('about')}><h2>版本更新</h2><p class="hint" style="margin:0">手機版打開時會自動更新到最新版本，不用重新安裝。</p></section>` : `<section class="panel col" data-cat="about"${at('about')}>
         <h2>版本更新</h2>
         ${(() => {
           const u = S.db.meta.update || {}; const L = u.latest;
@@ -1810,7 +1924,7 @@ function vMore() {
     <a href="#/friends">同好名冊</a>
     <a href="#/mycard">我的資料卡（分享給別人）</a>
     <a href="#/gallery">作品圖庫</a>
-    <a href="#/sync">Google 表格同步・電腦與手機同步</a>
+    <a href="#/sync">Google 同步・電腦與手機同步</a>
     <a href="#/settings">設定與備份・深色模式</a>
     <a href="#/about">關於開發者</a>
     <a href="#" data-act="exportXlsx">匯出 Excel</a>
@@ -1846,7 +1960,7 @@ function closeModal(silent) {
   $('#modal-root').innerHTML = '';
   const had = S.modal; S.modal = null;
   if (had && had.onClose) had.onClose();
-  if (S.pendingDb && !silent) { S.db = S.pendingDb; S.pendingDb = null; render(); }
+  if (S.pendingDb && !silent) { adopt(S.pendingDb); render(); }
 }
 function alertBox(msg, detail) {
   return new Promise((resolve) => {
@@ -2411,7 +2525,7 @@ function setupWizard() {
       <div class="row"><button type="button" class="btn sm" data-wz="backup">選擇備份資料夾</button><span class="sub" data-wz-bk>${set.backupFolders.length ? `已設定 ${set.backupFolders.length} 個` : '尚未設定'}</span></div></div>`}
     <label class="f">收款帳戶（選填）<input type="text" name="account" placeholder="例：中信 末五碼 12345（不要填完整帳號）"></label>
     ${WEB() ? '' : `<label class="chk" data-wz-artist><input type="checkbox" name="autostart" ${set.autostart ? 'checked' : ''}> 開機時自動開啟桌面小工具</label>`}
-    <p class="hint" style="margin:0">價目表、Google 表格同步和公開排單網頁，之後可以在「設定與備份」與「Google 表格同步」頁設定。</p>
+    <p class="hint" style="margin:0">價目表、Google 同步和公開排單網頁，之後可以在「設定與備份」與「Google 同步」頁設定。</p>
     <div class="foot"><button type="button" class="btn" data-wz="later">稍後再說</button><button class="btn pri" type="submit">完成</button></div>
   </form>`, {
     onOpen: (root) => {
@@ -2450,7 +2564,7 @@ function setupWizard() {
       st.autostart = auto;
       st.setupDone = true;
       S.modal = null;
-      await commit(WEB() ? '設定完成。記得到「Google 表格同步」設定電腦與手機同步' : st.backupFolders.length ? '設定完成' : '設定完成。記得之後到「設定與備份」設定備份位置');
+      await commit(WEB() ? '設定完成。記得到「Google 同步」設定電腦與手機同步' : st.backupFolders.length ? '設定完成' : '設定完成。記得之後到「設定與備份」設定備份位置');
       if (!CLIENT()) await api.setAutostart(auto);
     }
   });
@@ -2495,11 +2609,11 @@ function viewer(items, index) {
 async function switchBook(b, silent) {
   if (b === BOOK()) return;
   closeModal(true);
-  S.db = await api.switchBook(b);
+  await putChain; adopt(await api.switchBook(b), true);
   S.syncPreview = null;
   S.view = Object.assign(S.view, { q: '', type: '', payAccount: '', paySource: '', cmp: [], ctag: '', gtag: '' });
   // 切到另一本帳時不再跳首次設定（備份位置兩本帳共用）
-  if (!S.db.settings.setupDone) { S.db.settings.setupDone = true; await api.putDb(S.db); }
+  if (!S.db.settings.setupDone) { S.db.settings.setupDone = true; await saveDb(); }
   if (location.hash === '#/overview') render(); else location.hash = '#/overview';
   if (!silent) toast(b === 'client' ? '已切換到委託者帳：記錄你委託繪師的進度與付款' : '已切換到繪師帳：記錄你接的委託');
 }
@@ -2996,7 +3110,7 @@ function ocAutoPublish() { if (A.ocPublish) A.ocPublish(null, true); }
 async function ocCheckScript() {
   let r = await api.ocCall({ action: 'info' });
   if (!r.ok || !r.info || (r.ver || 0) < 9) {
-    // 常見情況：Google 表格同步已經換成新專案的網址，電腦與手機同步還連著舊網址 → 換成新的再試一次
+    // 常見情況：Google 同步已經換成新專案的網址，電腦與手機同步還連著舊網址 → 換成新的再試一次
     const c = await api.cloudGet(), su = S.db.settings.sync.url;
     if (c && c.url && su && c.url !== su && c.token === S.db.settings.sync.token) { S.cloud = await api.cloudSet({ url: su }); r = await api.ocCall({ action: 'info' }); }
   }
@@ -3005,15 +3119,15 @@ async function ocCheckScript() {
   const where = `${I18N.L('目前連到的網址')}：${url}`;
   if (!r.ok) {
     const m = String(r.error || '');
-    if (/同步密碼/.test(m)) { await alertBox('同步密碼對不上', `${where}\n\n${I18N.L('這個網址的腳本裡的同步密碼，和程式裡的不一樣。請按「複製同步腳本」重新貼到 Apps Script，存檔後用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。')}\n\n${I18N.L('如果這台電腦是用連線代碼接上的，可能是代碼裡的密碼舊了：請到設定同步的那台電腦複製新的連線代碼，在「Google 表格同步」頁重新貼上。')}`); return false; }
-    if (Sheets.needsScriptUpdate(m)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址上還是沒綁定試算表的舊版腳本（第 6 版以前）。如果你已經在新的專案部署了新版，請把新的 /exec 網址貼到「Google 表格同步」的網址欄；否則照下面步驟更新。')}`, 'oc'); return false; }
-    if (/JSON|exec|ENOTFOUND|fetch|ERR_/i.test(m)) { await alertBox('連不上同步腳本', `${where}\n\n${I18N.L('這個網址沒有回應正確的結果，常見原因是舊的 Apps Script 專案已經刪掉或停用。請到 Apps Script「部署 › 管理部署作業」複製新的「網頁應用程式」網址（/exec 結尾），貼到「Google 表格同步」的網址欄。')}\n\n${I18N.L('錯誤訊息')}：${m}`); return false; }
+    if (/同步密碼/.test(m)) { await alertBox('同步密碼對不上', `${where}\n\n${I18N.L('這個網址的腳本裡的同步密碼，和程式裡的不一樣。請按「複製同步腳本」重新貼到 Apps Script，存檔後用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。')}\n\n${I18N.L('如果這台電腦是用連線代碼接上的，可能是代碼裡的密碼舊了：請到設定同步的那台電腦複製新的連線代碼，在「Google 同步」頁重新貼上。')}`); return false; }
+    if (Sheets.needsScriptUpdate(m)) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址上還是沒綁定試算表的舊版腳本（第 6 版以前）。如果你已經在新的專案部署了新版，請把新的 /exec 網址貼到「Google 同步」的網址欄；否則照下面步驟更新。')}`, 'oc'); return false; }
+    if (/JSON|exec|ENOTFOUND|fetch|ERR_/i.test(m)) { await alertBox('連不上同步腳本', `${where}\n\n${I18N.L('這個網址沒有回應正確的結果，常見原因是舊的 Apps Script 專案已經刪掉或停用。請到 Apps Script「部署 › 管理部署作業」複製新的「網頁應用程式」網址（/exec 結尾），貼到「Google 同步」的網址欄。')}\n\n${I18N.L('錯誤訊息')}：${m}`); return false; }
     throw new Error(m || '發布失敗');
   }
   if (!r.info || (r.ver || 0) < 9) { scriptUpdateGuide(`${where}\n${I18N.L('這個網址實際執行的是舊版腳本')}（v${r.ver || '?'}）。${I18N.L('就算程式碼已經貼好新版、也存檔了，部署作業還是會停在當初部署的版本。請直接做下面第 5 步：部署 › 管理部署作業 › 點進行中的部署 › 鉛筆 ✏️ › 版本改「新版本」› 部署。')}`, 'oc'); return false; }
   return true;
 }
-// 改了 Google 表格同步的網址：電腦與手機同步如果還連著同一個腳本的舊網址，一起換成新的
+// 改了 Google 同步的網址：電腦與手機同步如果還連著同一個腳本的舊網址，一起換成新的
 async function followSyncUrl(old) {
   let c = await api.cloudGet();
   const now = S.db.settings.sync.url;
@@ -3114,7 +3228,7 @@ function ocActions(p) {
     ${p.ocUrl ? `<div class="f"><span>公開網址（任何人打開都能看）</span><div class="row" style="flex-wrap:nowrap"><input type="text" readonly class="mono" value="${esc(p.ocUrl)}" aria-label="${W.page}網址"><button class="btn sm" data-act="ocCopyUrl">複製</button><button class="btn sm pri" data-act="copyShort" data-url="${esc(p.ocUrl)}">複製縮網址</button><button class="btn sm" data-act="customShort" data-url="${esc(p.ocUrl)}">自訂縮網址</button><button class="btn sm" data-act="ext" data-url="${esc(p.ocUrl)}">開啟 ↗</button></div>
       ${shortOf(p.ocUrl) ? `<span class="hint">縮網址：<span class="mono">${esc(shortOf(p.ocUrl))}</span></span>` : ''}
       <span class="hint">${CLIENT() ? '存好資料卡後會自動更新網路上的網頁。名片代碼會附上設定的文字和網頁網址，圖片請對方到網頁上看。' : '存好資料卡後會自動更新網路上的網頁。對方用長代碼或短代碼匯入時，都會從這個網頁抓你的作品圖，依分類放進名冊的「作品集」（GIF 也會保留動畫）。'}</span></div>`
-      : '<p class="hint" style="margin:0">「發布到網路」會用「Google 表格同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`;
+      : '<p class="hint" style="margin:0">「發布到網路」會用「Google 同步」同一個腳本放網頁，不用另外架網站。圖片會壓縮後直接包在網頁裡，不會放到雲端硬碟，別人也查不到你的 Google 帳號。</p>'}`;
 }
 // ───────── 拖曳排序（滑鼠、觸控都能用；連結頁區塊、作品集、網頁排版共用） ─────────
 // 拖 handle（按鈕）；項目有 data-dg="群組"，可以放進同群組的清單 data-dl="群組"（可以跨清單，例如作品換分類）
@@ -3599,14 +3713,14 @@ function formMyCard() {
   });
 }
 
-// 資料卡存好、但網頁還沒發布：提醒要先完成 Apps Script 網頁應用程式（Google 表格同步），對方才拿得到圖
+// 資料卡存好、但網頁還沒發布：提醒要先完成 Apps Script 網頁應用程式（Google 同步），對方才拿得到圖
 function cardSyncTip() {
   const hasSync = !!scriptUrl(), W = OCW();
   const st = (n, done, title, body) => `<li class="sstep ${done ? 'done' : ''}"><span class="snum">${done ? '✓' : n}</span><div class="grow"><b>${title}</b>${body ? `<div class="sbody">${body}</div>` : ''}</div></li>`;
   openModal(`<h2>資料卡存好了！還差一步，對方才拿得到圖片</h2>
-    <p class="hint" style="margin:6px 0 0">名片代碼只放文字，圖片和頭像要放在你自己的<b>${W.page}</b>上，對方貼上長代碼或短代碼時，程式會到這個網頁抓圖。網頁是用你自己的 <b>Apps Script 網頁應用程式</b>（Google 表格同步用的同一個）發布的，所以要先完成同步設定。</p>
+    <p class="hint" style="margin:6px 0 0">名片代碼只放文字，圖片和頭像要放在你自己的<b>${W.page}</b>上，對方貼上長代碼或短代碼時，程式會到這個網頁抓圖。網頁是用你自己的 <b>Apps Script 網頁應用程式</b>（Google 同步用的同一個）發布的，所以要先完成同步設定。</p>
     <ol class="ssteps mt">
-      ${st(1, hasSync, '完成 Google 表格同步（Apps Script 網頁應用程式）', hasSync ? '已經設定好了。' : '到「Google 表格同步」選「① 這是我第一台設定的裝置」，照著做：複製同步腳本 › 開新的 Google 試算表 › 擴充功能 › Apps Script 貼上存檔 › <b>部署 › 新增部署作業 › 網頁應用程式</b>（執行身分「我」、存取「所有人」）› 把 /exec 結尾的網址貼回來。約 5 分鐘。<div class="row mt"><button type="button" class="btn sm pri" data-tipgo="sync">前往設定同步</button></div>')}
+      ${st(1, hasSync, '完成 Google 同步（Apps Script 網頁應用程式）', hasSync ? '已經設定好了。' : '到「Google 同步」選「① 這是我第一台設定的裝置」，照著做：複製同步腳本 › 開新的 Google 試算表 › 擴充功能 › Apps Script 貼上存檔 › <b>部署 › 新增部署作業 › 網頁應用程式</b>（執行身分「我」、存取「所有人」）› 把 /exec 結尾的網址貼回來。約 5 分鐘。<div class="row mt"><button type="button" class="btn sm pri" data-tipgo="sync">前往設定同步</button></div>')}
       ${st(2, false, '放上圖片，發布網頁', `在「編輯資料卡」最下面加入圖片（可以放 GIF 動圖），回到「我的資料卡」按「發布到網路」。${hasSync ? '<div class="row mt"><button type="button" class="btn sm pri" data-tipgo="pub">現在發布</button></div>' : ''}`)}
       ${st(3, false, '之後全自動', '發布過一次後，每次存好資料卡都會自動更新網路上的網頁；把名片代碼傳給對方，對方匯入時就會一起拿到圖。')}
     </ol>
@@ -4087,7 +4201,7 @@ const CASE_HELP_EN = (other) => `<details class="casehelp"><summary>How do share
   <p><b>Visible</b>: commission title, number, your name, progress, due date, stage dates, the note for them and the chat; amount and paid only if checked.<br>
   <b>Not visible</b>: real names, contact info, private notes, payout accounts, payment details, images and source files, and your other commissions.<br>
   Anyone with the link can see it, so send it only to that person. After "Stop sharing", the link stops working.</p>
-  <p>Before first use: on "Google Sheets Sync", click "Copy sync script", replace everything in Apps Script, then redeploy via "Deploy › Manage deployments › Edit › Version: New version". "Who has access" must be "Anyone".</p>
+  <p>Before first use: on "Google Sync", click "Copy sync script", replace everything in Apps Script, then redeploy via "Deploy › Manage deployments › Edit › Version: New version". "Who has access" must be "Anyone".</p>
 </details>`;
 const CASE_HELP = (other) => EN() ? CASE_HELP_EN(other === '繪師' ? 'artist' : 'client') : `<details class="casehelp"><summary>共享個案怎麼用？</summary>
   <ol>
@@ -4098,7 +4212,7 @@ const CASE_HELP = (other) => EN() ? CASE_HELP_EN(other === '繪師' ? 'artist' :
   <p><b>會被看到</b>：委託名稱、編號、你的名字、進度、交稿日、階段日期、給對方看的備註、對話；勾選時才有金額和已付款。<br>
   <b>不會被看到</b>：真實姓名、聯繫方式、私人備註、收款帳戶、付款明細、圖片和原檔、其他委託。<br>
   拿到網址的人都能看，請只傳給對方本人。按「停止共享」後網址就打不開了。</p>
-  <p>第一次使用前：在「Google 表格同步」頁按「複製同步腳本」，貼到 Apps Script 全部取代，再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署；「誰可以存取」要選「所有人」。</p>
+  <p>第一次使用前：在「Google 同步」頁按「複製同步腳本」，貼到 Apps Script 全部取代，再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署；「誰可以存取」要選「所有人」。</p>
 </details>`;
 function casePanel(c) {
   const sh = c.share, fo = c.follow, other = CLIENT() ? '繪師' : '委託人';
@@ -4124,7 +4238,7 @@ function casePanel(c) {
     return `<section class="panel col"><h2>共享個案頁</h2>
       <p class="hint" style="margin:0">${EN() ? `Create a link to send to ${CLIENT() ? 'the artist' : 'the client'}. They can open it in a browser to see this commission’s progress, due date and your note, and leave a message. If they also use ArtistLedger, pasting the link turns on two-way sync.` : `產生一個網址傳給${other}。${other}用瀏覽器打開就能看這一單的進度、交稿日和你寫的備註，也能直接留言；${other}如果也用繪師委託帳本，貼上網址就能雙方同步。`}</p>
       ${CASE_HELP(other)}
-      ${scriptUrl() ? `<button class="btn" data-act="caseShare" data-id="${c.id}">開啟共享</button>` : `<div class="sub">要先在「<a href="#/sync">Google 表格同步</a>」設定好你的 Apps Script。</div>`}
+      ${scriptUrl() ? `<button class="btn" data-act="caseShare" data-id="${c.id}">開啟共享</button>` : `<div class="sub">要先在「<a href="#/sync">Google 同步</a>」設定好你的 Apps Script。</div>`}
       ${thread.length ? convo : ''}</section>`;
   }
   const link = Cloud.caseLink(scriptUrl(), sh.key);
@@ -4141,7 +4255,7 @@ function formFollowCase() {
   openModal(`<h2>加入對方分享的個案</h2>
   <form class="col mt" style="gap:10px">
     <p class="hint" style="margin:0">對方在繪師委託帳本的某一單按「開啟共享」後，會傳給你一個網址（https://script.google.com/… 開頭）。貼在下面，連同其他文字一起貼也沒關係。</p>
-    <p class="hint" style="margin:0">加入後，帳本會建立這一單和對方的資料卡。對方改進度、交稿日時會自動同步；你們在這一單的對話框傳的訊息會互相收到。你不需要設定 Google 表格同步。</p>
+    <p class="hint" style="margin:0">加入後，帳本會建立這一單和對方的資料卡。對方改進度、交稿日時會自動同步；你們在這一單的對話框傳的訊息會互相收到。你不需要設定 Google 同步。</p>
     <textarea name="link" rows="3" placeholder="https://script.google.com/macros/s/……/exec?c=……" aria-label="共享網址" required></textarea>
     <div class="foot"><button type="button" class="btn" data-act="close">取消</button><button class="btn pri" type="submit">加入</button></div>
   </form>`, {
@@ -4157,7 +4271,7 @@ function formFollowCase() {
       go(`#/c/${c.id}`);
       await A.runCloud();
       // 第一次同步後補上標題與委託人（找不到就建立一張資料卡）
-      S.db = await api.getDb();
+      adopt(await api.getDb());
       const c2 = comm(c.id);
       if (c2 && c2.followData) {
         const d = c2.followData;
@@ -4259,7 +4373,7 @@ async function scanQr() {
   let stop = false;
   const end = () => { stop = true; stream.getTracks().forEach((t) => t.stop()); };
   openModal(`<h2>掃描 QR code</h2>
-    <p class="hint" style="margin:0">對準電腦版「Google 表格同步 › 電腦與手機同步」顯示的 QR code。</p>
+    <p class="hint" style="margin:0">對準電腦版「Google 同步 › 電腦與手機同步」顯示的 QR code。</p>
     <video class="qrvideo mt" playsinline muted></video><canvas hidden></canvas>
     <div class="foot"><button class="btn" data-act="close">取消</button></div>`, {
     onClose: end,
@@ -4454,11 +4568,13 @@ function chipInput(anchor, key, i) {
 
 const A = {
   close: () => closeModal(),
+  setTab: (el) => go('#/settings/' + el.dataset.v),
+  overMore: (el) => { const m = el.nextElementSibling, on = m.hidden; m.hidden = !on; el.setAttribute('aria-expanded', String(on)); },
   book: (el) => switchBook(el.dataset.book),
   runCloud: async () => {
     S.cloudRunning = true; render();
     const r = await api.runCloud();
-    S.cloudRunning = false; S.db = await api.getDb(); S.cloud = await api.cloudGet(); render();
+    S.cloudRunning = false; adopt(await api.getDb()); S.cloud = await api.cloudGet(); render();
     const rs = Object.values(r || {}).filter((x) => x && !(x.ok === false && /還沒有設定同步/.test(x.error || '')));
     const bad = rs.find((x) => !x.ok), inc = rs.reduce((a, x) => a + (x.incoming || 0), 0);
     toast(bad ? `同步失敗：${bad.error}` : !rs.length ? '還沒有設定同步' : `${rs.every((x) => x.casesOnly) ? '共享個案已更新' : '電腦與手機已同步'}${inc ? `，收到 ${inc} 則新訊息` : ''}`, 5000);
@@ -4467,7 +4583,7 @@ const A = {
   syncUseOther: async () => {
     const bk = (S.cloud || {}).books || {}, ot = bk[BOOK() === 'artist' ? 'client' : 'artist'] || {};
     if (!ot.url) return;
-    if (!(await confirmBox('改用另一本帳的同步網址？', '這本帳的 Google 表格同步會改寫到另一本帳用的那份試算表（同一個 Apps Script），兩本帳的同步密碼也會一致。原本這個網址的試算表不會被刪掉。', '改用同一個網址'))) return;
+    if (!(await confirmBox('改用另一本帳的同步網址？', '這本帳的 Google 同步會改寫到另一本帳用的那份試算表（同一個 Apps Script），兩本帳的同步密碼也會一致。原本這個網址的試算表不會被刪掉。', '改用同一個網址'))) return;
     const old = S.db.settings.sync.url;
     S.db.settings.sync.url = ot.url; S.db.settings.sync.token = ot.token; await commit('已改用同一個同步網址');
     S.cloud = await followSyncUrl(old); render(); A.runSync();
@@ -4660,7 +4776,7 @@ const A = {
     toast('檢查中…');
     const r = await api.checkUpdate();
     if (api.updateState) S.upd = await api.updateState();
-    S.db = await api.getDb(); render();
+    adopt(await api.getDb()); render();
     toast(!r.ok ? `檢查失敗：${r.error}` : r.newer ? `有新版本 v${r.latest.version}` : '目前已是最新版本', 4000);
   },
   openUpdate: async () => { if (!(await api.openUpdatePage())) toast('版本資訊裡沒有下載頁網址'); },
@@ -4682,6 +4798,7 @@ const A = {
     const c = comm(el.dataset.id);
     if (!(await confirmBox(`刪除委託「${c.title}」？`, '委託紀錄會刪除，附件檔案' + TRASH_NOTE(), '刪除'))) return;
     for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.flatMap(M.revImages), ...c.payments.map((x) => x.proof)].filter((x) => x && x.file)) await api.trashFile(f.file);
+    Cloud.dropShares(S.db, [c]);
     S.db.commissions = S.db.commissions.filter((x) => x.id !== c.id);
     await commit('已刪除'); go('#/overview');
   },
@@ -4719,7 +4836,8 @@ const A = {
       : await confirmBox(`刪除委託人「${nickOf(cl)}」？`, '設定圖' + TRASH_NOTE(), '刪除');
     if (!ok) return;
     for (const c of cs) for (const f of [...c.refs, ...c.finals, ...c.sourceFiles, ...c.revisions.flatMap(M.revImages), ...c.payments.map((x) => x.proof)].filter((x) => x && x.file)) await api.trashFile(f.file);
-    for (const f of [...cl.refs, ...(cl.works || [])]) await api.trashFile(f.file);
+    for (const f of [cl.avatar, ...cl.refs, ...(cl.works || []), ...(cl.records || []).flatMap((x) => x.files || []), ...(cl.chars || []).map((x) => x.image)].filter((x) => x && x.file)) await api.trashFile(f.file);
+    Cloud.dropShares(S.db, cs);
     const ids = new Set(cs.map((c) => c.id));
     S.db.commissions = S.db.commissions.filter((c) => !ids.has(c.id));
     S.db.clients = S.db.clients.filter((x) => x.id !== cl.id);
@@ -4812,35 +4930,40 @@ const A = {
   },
   delLog: async (el) => { const cl = client(el.dataset.owner); cl.logs = cl.logs.filter((l) => l.id !== el.dataset.lid); await commit(); },
 
-  addBackup: async () => { const r = await api.addBackupFolder(); if (r && r.error) toast(r.error); else if (r) { S.db = await api.getDb(); render(); toast('已新增備份位置，開始備份…'); A.runBackup(); } },
+  addBackup: async () => { const r = await api.addBackupFolder(); if (r && r.error) toast(r.error); else if (r) { adopt(await api.getDb()); render(); toast('已新增備份位置，開始備份…'); A.runBackup(); } },
   addDriveBackup: async () => {
     toast('正在確認 Google 雲端…');
     const r = await api.addDriveBackup();
     if (r && r.error) { if (/setupDriveBackup/.test(r.error)) scriptUpdateGuide('同步腳本需要更新到新版，才能備份到 Google 雲端。'); else await alertBox('還不能備份到 Google 雲端', r.error); return; }
-    S.driveUrl = r.url; S.db = await api.getDb(); render(); toast('已新增 Google 雲端備份，開始上傳…'); A.runBackup();
+    S.driveUrl = r.url; adopt(await api.getDb()); render(); toast('已新增 Google 雲端備份，開始上傳…'); A.runBackup();
   },
   mobileDrive: async () => {
     S.backupRunning = true; render();
     const r = await api.driveBackup();
-    S.backupRunning = false; S.db = await api.getDb(); render();
+    S.backupRunning = false; adopt(await api.getDb()); render();
     if (r.ok) toast('已備份到 Google 雲端（ArtistLedger 備份 › 手機備份）', 5000); else await alertBox('沒有備份成功', r.error);
   },
   scriptGuide: () => scriptUpdateGuide(''),
   retryDrive: () => { closeModal(); A.addDriveBackup(); },
   retryOc: () => { closeModal(); A.ocPublish(); },
   openDrive: () => { if (S.driveUrl) api.openExternal(S.driveUrl); },
-  restoreDrive: async () => { const r = await api.restoreDrive(); S.backupRunning = false; if (r.ok) { S.db = await api.getDb(); render(); toast('已從 Google 雲端還原，原本的資料保留在：' + r.previous, 6000); } else { render(); if (r.error) toast(r.error, 6000); } },
-  rmBackup: async (el) => { const r = await api.removeBackup(el.dataset.v); S.db = await api.getDb(); render(); toast(r && r.error ? r.error : '已移除備份位置（已備份的檔案不會被刪）'); },
+  restoreDrive: async () => { const r = await api.restoreDrive(); S.backupRunning = false; if (r.ok) { adopt(await api.getDb(), true); render(); toast('已從 Google 雲端還原，原本的資料保留在：' + r.previous, 6000); } else { render(); if (r.error) toast(r.error, 6000); } },
+  rmBackup: async (el) => { const r = await api.removeBackup(el.dataset.v); adopt(await api.getDb()); render(); toast(r && r.error ? r.error : '已移除備份位置（已備份的檔案不會被刪）'); },
   runBackup: async () => {
     S.backupRunning = true; render();
     const r = await api.runBackup();
-    S.backupRunning = false; S.db = await api.getDb(); render();
+    S.backupRunning = false; adopt(await api.getDb()); render();
     toast(r.ok ? '備份完成' : `備份有問題：${r.error || r.results.filter((x) => !x.ok).map((x) => x.error).join('；')}`, 4000);
   },
-  restore: async () => { const r = await api.restore(); if (r.ok) { S.db = await api.getDb(); render(); toast('已還原，原本的資料保留在：' + r.previous, 6000); } else if (r.error) toast(r.error, 5000); },
+  restore: async () => { const r = await api.restore(); if (r.ok) { adopt(await api.getDb(), true); render(); toast('已還原，原本的資料保留在：' + r.previous, 6000); } else if (r.error) toast(r.error, 5000); },
   checkMissing: async () => { const m = await api.missingFiles(); toast(m.length ? `有 ${m.length} 個附件找不到檔案，可以從備份還原` : '✓ 所有附件都在', 4000); },
   openDataDir: () => api.openDataDir(),
   openTrash: () => api.openTrash(),
+  dropOldRestores: async () => {
+    const old = ((S.trashInfo || await api.trashInfo()).old) || [];
+    if (!old.length || !(await confirmBox('刪除還原備份前留下的舊資料？', '刪掉後就救不回來了。目前帳本的資料不受影響。', '永久刪除'))) return;
+    S.trashInfo = await api.dropOldRestores(); render(); toast('已清空');
+  },
   emptyTrash: async () => {
     const t = S.trashInfo || await api.trashInfo();
     if (!t.files) { toast('已刪除的檔案目前是空的'); return; }
@@ -4848,7 +4971,7 @@ const A = {
     S.trashInfo = await api.emptyTrash(); render(); toast('已清空');
   },
   createShortcuts: async () => { const r = await api.createShortcuts(); toast(r.ok ? '已建立捷徑，之後就能收到死線通知' : '建立失敗：' + r.error, 4000); },
-  changeDataDir: async () => { const r = await api.changeDataDir(); if (r.ok) { S.info = await api.info(); S.db = await api.getDb(); render(); toast('資料已搬到：' + r.dataDir, 5000); } },
+  changeDataDir: async () => { const r = await api.changeDataDir(); if (r.ok) { S.info = await api.info(); adopt(await api.getDb(), true); render(); toast('資料已搬到：' + r.dataDir, 5000); } },
 
   addStage: async () => {
     const st = S.db.settings.stages;
@@ -4884,12 +5007,12 @@ const A = {
     if (!S.db.settings.sync.url) { toast('請先貼上 Apps Script 網址'); return; }
     S.syncRunning = true; render();
     const r = await api.runSync();
-    S.syncRunning = false; S.db = await api.getDb(); S.syncPreview = null; render();
+    S.syncRunning = false; adopt(await api.getDb()); S.syncPreview = null; render();
     toast(r.ok ? '已同步到 Google 表格' : `同步失敗：${r.error}`, 5000);
   },
   newToken: async () => {
     if (S.db.settings.sync.token && !(await confirmBox('重新產生同步密碼？', '舊的腳本會失效，需要重新複製腳本貼到 Apps Script 並重新部署；手機也要重新貼上連線代碼。', '重新產生'))) return;
-    await api.newToken(); S.db = await api.getDb(); S.cloud = await api.cloudGet(); render(); toast('已產生新的同步密碼：記得重新複製腳本貼到 Apps Script 並部署新版本；手機要重新貼上新的連線代碼', 8000);
+    await api.newToken(); adopt(await api.getDb()); S.cloud = await api.cloudGet(); render(); toast('已產生新的同步密碼：記得重新複製腳本貼到 Apps Script 並部署新版本；手機要重新貼上新的連線代碼', 8000);
   },
   openPublic: () => api.openPublicPage(),
   exportPublic: async () => { const r = await api.exportPublicPage(); if (r.ok) toast('已匯出排單網頁'); },
@@ -4954,19 +5077,19 @@ const A = {
     await commit('已刪除收款帳戶');
   },
   saveScript: async () => {
-    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); }
+    if (!S.db.settings.sync.token) { await api.newToken(); adopt(await api.getDb()); }
     const r = await api.saveScript(await api.syncScript());
     if (r && r.ok) toast(WEB() ? '已下載同步腳本，打開後全選複製，再貼到 Apps Script' : '已存好並打開同步腳本：在記事本按 Ctrl+A、Ctrl+C，再到 Apps Script 貼上', 6000);
   },
   scriptSplit: async (el) => {
-    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); }
+    if (!S.db.settings.sync.token) { await api.newToken(); adopt(await api.getDb()); }
     S.scriptParts = splitScript(await api.syncScript(), 3);
     const box = el.closest('.modal, main, body').querySelector('[data-splitbox]') || document.querySelector('[data-splitbox]');
     if (box) box.innerHTML = tr(splitBox(S.scriptParts.length));
   },
   copyPart: async (el) => { const i = +el.dataset.i; await api.copyText(S.scriptParts[i]); el.textContent = I18N.L(`已複製第 ${i + 1} 段`); toast(`已複製第 ${i + 1} 段，貼到對應的檔案`); },
   copyScript: async () => {
-    if (!S.db.settings.sync.token) { await api.newToken(); S.db = await api.getDb(); }
+    if (!S.db.settings.sync.token) { await api.newToken(); adopt(await api.getDb()); }
     const code = await api.syncScript();
     await api.copyText(code);
     S.view.scriptCopied = true; render();
@@ -5070,6 +5193,10 @@ const C = {
 };
 
 // ───────── 事件綁定 ─────────
+// 總覽「更多」選單：點其他地方或按 Esc 收起來
+const closeOverMore = () => document.querySelectorAll('.ovmenu:not([hidden])').forEach((m) => { m.hidden = true; m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
+document.addEventListener('click', (e) => { if (!e.target.closest('[data-act=overMore]')) closeOverMore(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOverMore(); });
 document.addEventListener('click', (e) => {
   if (e.target.dataset && e.target.dataset.bg && S.modal) {
     // 有表單的視窗點外面不關閉，避免打到一半的內容不見；要關請按「取消」
@@ -5141,7 +5268,7 @@ document.addEventListener('submit', async (e) => {
     const old = S.db.settings.sync.url; S.db.settings.sync.url = url; await commit(); S.cloud = await followSyncUrl(old);
     S.syncRunning = true; render();
     const r = await api.runSync();
-    S.syncRunning = false; S.db = await api.getDb(); S.syncPreview = null;
+    S.syncRunning = false; adopt(await api.getDb()); S.syncPreview = null;
     if (!r.ok) { render(); await alertBox('還沒連上', `${r.error}\n\n請確認：部署時「誰可以存取」選了「所有人」、貼的是 /exec 結尾的網址，而且腳本是剛剛複製的那一份。`); return; }
     S.cloud = await api.cloudGet(); S.view.syncPath = ''; render();
     toast('✓ 已連上你的 Google 試算表，開始同步…', 5000);
@@ -5221,7 +5348,7 @@ document.addEventListener('drop', async (e) => {
 window.addEventListener('hashchange', () => { S.view.cmp = []; S.view.q = ''; render(); $('#view').scrollTop = 0; });
 
 // 程式更新後：如果這一版需要較新的同步腳本，跳提示帶使用者去更新（每台裝置、每個版本只主動提醒一次）
-const SCRIPT_VER = 16;
+const SCRIPT_VER = 17;
 async function afterUpdateScriptCheck() {
   let last = ''; try { last = localStorage.getItem('al-lastver') || ''; } catch (e) { /* 讀不到就當第一次 */ }
   const now = (S.info && S.info.version) || '';
@@ -5246,18 +5373,19 @@ const SCRIPT_NEEDS = [
   { v: 13, t: '手機版抓臺灣銀行匯率、自訂縮網址' },
   { v: 14, t: '自動刪掉試算表裡空白的「工作表1」，把公開排單表排在最前面' },
   { v: 15, t: 'Google 雲端備份自動清掉 60 天前的舊快照，不再一直累積' },
-  { v: 16, t: '共享個案網頁可以切換繁中、簡中、英文、日文' }
+  { v: 16, t: '共享個案網頁可以切換繁中、簡中、英文、日文' },
+  { v: 17, t: 'Google 雲端備份自動清掉已刪除的圖片和舊的手機備份' }
 ];
 // ───────── 啟動 ─────────
 (async () => {
   S.info = await api.info();
-  S.db = await api.getDb();
+  adopt(await api.getDb());
   S.cloud = api.cloudGet ? await api.cloudGet() : null;
-  if (api.onCloudState) api.onCloudState(async (x) => { S.cloudRunning = x.running; if (!x.running) { try { S.cloud = await api.cloudGet(); } catch (e) { /* 留著舊的 */ } } if (!S.modal) { if (!x.running) render(); else sideStatus(); } });
+  if (api.onCloudState) api.onCloudState(async (x) => { S.cloudRunning = x.running; if (!x.running) { try { S.cloud = await api.cloudGet(); } catch (e) { /* 留著舊的 */ } } if (!S.modal) { if (!x.running) renderSoon(); else sideStatus(); } });
   api.onDbChanged((db) => {
     if (JSON.stringify(db) === JSON.stringify(S.db)) return;
-    if (S.modal) { S.pendingDb = db; return; }
-    S.db = db; S.syncPreview = null; render();
+    if (S.modal && db.book === S.db.book) { S.pendingDb = db; return; }
+    adopt(db); S.syncPreview = null; renderSoon();
   });
   // 手機版從雲端備份下載到圖片：畫面重畫一次讓圖片出來；雲端沒有圖片時提醒一次
   window.addEventListener('al-images', (e) => {
@@ -5266,7 +5394,7 @@ const SCRIPT_NEEDS = [
     if (!S.modal && !typing) render();
     if (!x.running && x.status === 'nobackup' && !S.imgTipShown) { S.imgTipShown = true; toast(IMG_MSG.nobackup, 9000); }
   });
-  if (api.updateState) { api.updateState().then((x) => { S.upd = x; }).catch(() => {}); api.onUpdateState((x) => { S.upd = x; if (!S.modal && location.hash === '#/settings') render(); }); }
+  if (api.updateState) { api.updateState().then((x) => { S.upd = x; }).catch(() => {}); api.onUpdateState((x) => { S.upd = x; if (!S.modal && /^#\/settings/.test(location.hash)) renderSoon(); }); }
   api.onNav((r) => { location.hash = r.replace(/^#?/, '#'); if (/sync\/why/.test(r)) showSyncWhy(); });
   api.onSyncState((s) => { S.syncRunning = s.running; if (!S.modal) sideStatus(); });
   api.onBackupState((s) => {

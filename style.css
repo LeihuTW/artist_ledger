@@ -583,3 +583,19 @@ body.privacy .charcard .img img,body.privacy .charopt img{filter:blur(14px)}
 .pull-row .sub { flex-basis: 100%; margin-left: 26px; overflow-wrap: anywhere; }
 .pull-av { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
 .pull-bg { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line4); vertical-align: -2px; margin-left: 6px; }
+
+.oldrest{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-family:inherit}.oldrest .hint{margin:2px 0 6px}.oldrest .btn{margin-top:8px}
+
+/* 設定頁分類頁籤 */
+.settabs{max-width:720px}.settabs button{white-space:nowrap}
+.setpage section[hidden]{display:none}
+.setpage>.main:not(:has(>section:not([hidden]))),.setpage>.aside:not(:has(>section:not([hidden]))){display:none}
+.setpage>.aside{max-width:760px}
+@media (max-width:760px){.settabs{overflow-x:auto;grid-auto-columns:auto;max-width:100%;scrollbar-width:none}.settabs button{padding-left:14px;padding-right:14px}}
+/* 看板：沒有委託的階段收窄（還是可以把卡片拖進來） */
+@media (min-width:761px){.colm.none{padding:10px 6px;align-items:center}.colm.none .colm-h{writing-mode:vertical-rl;gap:10px;letter-spacing:.05em}.colm.none .colm-h span{writing-mode:horizontal-tb}}
+/* 總覽「更多」選單 */
+.ovmore{position:relative;display:inline-block}
+.ovmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:180px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column}
+.ovmenu[hidden]{display:none}.ovmenu .btn{border-color:transparent;background:transparent;justify-content:flex-start;text-align:left}.ovmenu .btn:hover{background:var(--hover)}
+@media (max-width:760px){.ovmenu{right:auto;left:0}}

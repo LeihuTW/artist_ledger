@@ -42,7 +42,7 @@ function readCode(code) {
 async function syncBook(db, call) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const pulled = await call({ action: 'pull', book: db.book });
-    if (!pulled || !pulled.scriptVer) throw new Error('同步腳本是舊版：請到「Google 表格同步」頁按「複製同步腳本」，貼到 Apps Script 取代後，再到「部署 › 管理部署作業」編輯成新版本');
+    if (!pulled || !pulled.scriptVer) throw new Error('同步腳本是舊版：請到「Google 同步」頁按「複製同步腳本」，貼到 Apps Script 取代後，再到「部署 › 管理部署作業」編輯成新版本');
     const merged = M.mergeDbs(db, pulled.data || null);
     merged.book = db.book;
     merged.meta = Object.assign({}, db.meta, { seq: merged.meta.seq });
@@ -151,12 +151,15 @@ async function syncCases(db, { call, post, myName }) {
   const prev = JSON.parse(JSON.stringify(db));
   const res = { incoming: 0, errors: [] };
   const shared = db.commissions.filter((c) => c.share && c.share.key);
-  if (call && shared.length) {
+  // 委託刪掉了，但分享網頁還開著的：也要停止分享
+  const live = new Set(shared.map((c) => c.share.key));
+  const gone = goneShares(db).filter((x) => !live.has(x.key)).map((x) => x.key);
+  if (call && (shared.length || gone.length)) {
     try {
       const items = shared.filter((c) => c.share.on).map((c) => ({ key: c.share.key, data: casePayload(db, c, myName) }));
-      const remove = shared.filter((c) => !c.share.on).map((c) => c.share.key);
+      const remove = shared.filter((c) => !c.share.on).map((c) => c.share.key).concat(gone);
       const r = await call({ action: 'caseSave', items, remove });
-      if (!r || !r.cases) throw new Error('共享個案頁需要新版同步腳本：請到「Google 表格同步」按「複製同步腳本」，貼到 Apps Script 取代後重新部署（新版本）');
+      if (!r || !r.cases) throw new Error('共享個案頁需要新版同步腳本：請到「Google 同步」按「複製同步腳本」，貼到 Apps Script 取代後重新部署（新版本）');
       for (const c of shared) {
         const got = (r.replies || {})[c.share.key] || [];
         res.incoming += addThread(db, c, got, 'them', '個案頁留言');
@@ -190,8 +193,17 @@ async function syncCases(db, { call, post, myName }) {
   M.stampChanges(prev, db);
   return res;
 }
-const hasCaseWork = (db) => db.commissions.some((c) => (c.share && c.share.key) || (c.follow && c.follow.key));
+// 刪掉的委託留下的分享代碼（settings.goneShares，刪除後 60 天內每次同步都會請腳本停止分享）
+function goneShares(db) {
+  const cut = Date.now() - 60 * 86400000;
+  return (Array.isArray(db.settings.goneShares) ? db.settings.goneShares : []).filter((x) => x && CASE_KEY.test(x.key || '') && Number(x.at) > cut);
+}
+function dropShares(db, list) {
+  const add = list.filter((c) => c && c.share && c.share.key).map((c) => ({ key: c.share.key, at: Date.now() }));
+  if (add.length) db.settings.goneShares = [...goneShares(db), ...add].slice(-200);
+}
+const hasCaseWork = (db) => goneShares(db).length > 0 || db.commissions.some((c) => (c.share && c.share.key) || (c.follow && c.follow.key));
 
-const API = { makeCode, readCode, cleanCode, checkCode, syncBook, syncCases, casePayload, cleanCaseData, caseLink, parseCaseLink, hasCaseWork, CASE_KEY };
+const API = { makeCode, readCode, cleanCode, checkCode, syncBook, syncCases, casePayload, cleanCaseData, caseLink, parseCaseLink, hasCaseWork, dropShares, goneShares, CASE_KEY };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else window.Cloud = API;
 })();

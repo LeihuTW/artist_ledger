@@ -270,19 +270,19 @@ function explainSyncError(msg) {
   if (/^回應不是 JSON：/.test(m)) {
     const DEPLOY = '到 Apps Script 的「部署 › 管理部署作業」，複製「網頁應用程式」網址（/exec 結尾），在工具的輸入框按右鍵「貼上」或 Ctrl+V，不要手打。';
     if (/：需要登入/.test(m)) return R('Google 要求先登入才能開這個同步網址：部署的「誰可以存取」不是「所有人」，或貼成了 /dev 測試網址。', '到 Apps Script 的「部署 › 管理部署作業 › 編輯」，把「誰可以存取」改成「所有人」，版本選「新版本」後部署；工具裡要貼 /exec 結尾的網址。');
-    if (/：腳本裡沒有同步用的程式/.test(m)) return R('Apps Script 裡沒有同步用的程式：貼的不是工具複製的同步腳本，或部署的還是舊版本。', '到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
+    if (/：腳本裡沒有同步用的程式/.test(m)) return R('Apps Script 裡沒有同步用的程式：貼的不是工具複製的同步腳本，或部署的還是舊版本。', '到「Google 同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
     if (/：找不到這個部署/.test(m)) return R('Google 找不到這個部署：網址中間那串部署代碼有錯字或少了字（常見於手打網址），或這個部署已經被封存。', DEPLOY);
     if (/：沒有權限/.test(m)) return R('這個部署只開放給特定帳號，工具沒有權限連線。', '到 Apps Script 的「部署 › 管理部署作業 › 編輯」，把「誰可以存取」改成「所有人」，版本選「新版本」後部署。');
     if (/：Google 暫時忙線/.test(m)) return R('Google 那邊暫時忙線。', '不用處理，工具會自動再試。資料都還在這台電腦裡，不會遺失。', true);
   }
-  if (/getSheetByName|getRange|insertSheet|getUrl|of null|getActiveSpreadsheet/i.test(m)) return R('Apps Script 腳本沒有連到試算表：通常是在 script.google.com 另外建立了獨立的腳本，而不是從試算表的「擴充功能 › Apps Script」打開的。', '新版腳本會自動處理：到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存；在上方函式選單選「setupDriveBackup」按「執行」並允許權限（會自動建立一份「繪師委託帳本（同步）」試算表）；最後到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
-  if (/同步密碼|token/i.test(m)) return R('工具裡的同步密碼和 Apps Script 裡的不一樣（常見於按過「重新產生」、重新複製過腳本、或換了一台電腦）。', '到「Google 表格同步」按「複製同步腳本」，在 Apps Script 全部貼上取代，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。部署好之後，手機要重新貼一次電腦的新連線代碼（或重新掃描 QR code）。');
+  if (/getSheetByName|getRange|insertSheet|getUrl|of null|getActiveSpreadsheet/i.test(m)) return R('Apps Script 腳本沒有連到試算表：通常是在 script.google.com 另外建立了獨立的腳本，而不是從試算表的「擴充功能 › Apps Script」打開的。', '新版腳本會自動處理：到「Google 同步」按「複製同步腳本」，在 Apps Script 全部貼上取代並儲存；在上方函式選單選「setupDriveBackup」按「執行」並允許權限（會自動建立一份「繪師委託帳本（同步）」試算表）；最後到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
+  if (/同步密碼|token/i.test(m)) return R('工具裡的同步密碼和 Apps Script 裡的不一樣（常見於按過「重新產生」、重新複製過腳本、或換了一台電腦）。', '到「Google 同步」按「複製同步腳本」，在 Apps Script 全部貼上取代，再用「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。部署好之後，手機要重新貼一次電腦的新連線代碼（或重新掃描 QR code）。');
   if (/不是 JSON|exec|存取權|HTML|<!DOCTYPE/i.test(m)) return R('Google 回傳的是網頁而不是同步結果：網址不是 /exec 結尾、部署的存取權不是「所有人」，或 Google 暫時忙線。', '先等幾分鐘看會不會自己好；一直失敗的話，到 Apps Script 的「部署 › 管理部署作業」確認「誰可以存取：所有人」，並複製「網頁應用程式」網址貼回工具。');
   if (/lock|鎖|timed? ?out|逾時|timeout|同時|too many|Service invoked|頻繁|503|502|500|Internal|暫時|unavailable/i.test(m)) return R('Google 那邊暫時忙線，或電腦與手機同步剛好同時在寫同一份試算表。', '不用處理，工具會自動再試。資料都還在這台電腦裡，不會遺失。', true);
   if (/ENOTFOUND|ECONN|ETIMEDOUT|ERR_|network|網路|fetch|getaddrinfo|INTERNET/i.test(m)) return R('這台電腦現在連不上網路，或網路被防火牆擋住。', '網路恢復後會自動再試。資料都還在這台電腦裡，不會遺失。', true);
   if (/權限|permission|authoriz|授權|Exception: You do not have/i.test(m)) return R('Apps Script 還沒取得存取試算表的權限，或授權已經失效。', '打開 Apps Script，在上方函式選單選任一個函式按「執行」，照畫面按「允許」；再到「部署 › 管理部署作業 › 編輯 › 版本：新版本」重新部署。');
-  if (/找不到|deleted|not found|404/i.test(m)) return R('對應的 Google 試算表或 Apps Script 部署已經被刪除或停用。', '到「Google 表格同步」重新跑一次設定步驟，建立新的試算表和部署。');
-  if (/Apps Script 網址|還沒有填/.test(m)) return R('還沒有填同步網址。', '到「Google 表格同步」照步驟設定。');
+  if (/找不到|deleted|not found|404/i.test(m)) return R('對應的 Google 試算表或 Apps Script 部署已經被刪除或停用。', '到「Google 同步」重新跑一次設定步驟，建立新的試算表和部署。');
+  if (/Apps Script 網址|還沒有填/.test(m)) return R('還沒有填同步網址。', '到「Google 同步」照步驟設定。');
   return R('Google 回傳了錯誤，原因不明。', '先按「更新工作表」再試一次；一直失敗的話，把上面的錯誤訊息截圖給開發者。');
 }
 

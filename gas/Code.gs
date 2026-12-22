@@ -1,6 +1,6 @@
 /**
- * 繪師委託帳本 → Google 表格同步腳本
- * 使用方式請看工具內「Google 表格同步」頁面的步驟說明。
+ * 繪師委託帳本 → Google 同步腳本
+ * 使用方式請看工具內「Google 同步」頁面的步驟說明。
  * 只要把整段貼到 Google 表格的「擴充功能 › Apps Script」裡，然後部署成「網頁應用程式」。
  */
 var TOKEN = '__TOKEN__'; // 要跟工具裡顯示的同步密碼一樣
@@ -34,7 +34,7 @@ function doPost(e) {
       if (body.page) savePage_(ss, body.page, body.pageTitle || '委託排單');
       if ((body.sheets || []).length) tidy_(ss, body.sheets[0].name);
     } finally { lock.releaseLock(); }
-    return out_({ ok: true, url: ss.getUrl(), ver: 16 });
+    return out_({ ok: true, url: ss.getUrl(), ver: 17 });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
@@ -77,7 +77,7 @@ function info_() {
   var bound = false, drive = true, driveError = '';
   try { bound = !!SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { bound = false; }
   try { DriveApp.getRootFolder(); } catch (e) { drive = false; driveError = String(e && e.message || e); }
-  return { ok: true, info: 1, ver: 16, bound: bound, drive: drive, driveError: driveError };
+  return { ok: true, info: 1, ver: 17, bound: bound, drive: drive, driveError: driveError };
 }
 var PAGE_SHEET = '_公開排單網頁';
 function savePage_(ss, html, title) {
@@ -184,6 +184,7 @@ function repliesFor_(keys) {
 function caseSave_(items, remove) {
   var ws = caseSheet_(), rows = caseRows_(), map = {}, keys = [];
   rows.forEach(function (r) { if (r[0]) map[r[0]] = r[1]; });
+  remove = remove.filter(function (k) { return KEY_RE.test(String(k || '')); });
   remove.forEach(function (k) { delete map[k]; });
   items.forEach(function (it) {
     if (!it || !KEY_RE.test(String(it.key || ''))) return;
@@ -195,7 +196,21 @@ function caseSave_(items, remove) {
   var out = Object.keys(map).map(function (k) { return [k, map[k]]; });
   ws.clear();
   if (out.length) ws.getRange(1, 1, out.length, 2).setNumberFormat('@').setValues(out);
-  return { ok: true, cases: true, replies: repliesFor_(keys), ver: 16 };
+  var replies = repliesFor_(keys.concat(remove));
+  if (remove.length) try { pruneReplies_(remove); } catch (e) { /* 清不掉下次再清 */ }
+  return { ok: true, cases: true, replies: replies, ver: 17 };
+}
+// 停止分享的個案：30 天前的留言清掉（最近的先留著，確定對方那邊已經收到）
+function pruneReplies_(keys) {
+  var ws = replySheet_(), n = ws.getLastRow();
+  if (!n) return;
+  var gone = {}, cut = new Date(Date.now() - 30 * 86400000).toISOString();
+  keys.forEach(function (k) { gone[k] = 1; });
+  var rows = ws.getRange(1, 1, n, 5).getValues();
+  var keep = rows.filter(function (r) { return !(gone[r[0]] && String(r[4]) < cut); });
+  if (keep.length === rows.length) return;
+  ws.clear();
+  if (keep.length) ws.getRange(1, 1, keep.length, 5).setNumberFormat('@').setValues(keep);
 }
 function caseGet_(key) {
   var d = findCase_(key);
@@ -442,7 +457,23 @@ function drive_(body) {
       var fi2 = snapDir.getFilesByName(nm);
       while (fi2.hasNext()) { fi2.next().setTrashed(true); n++; }
     }
-    return { ok: true, trashed: n };
+    // 第 17 版起：電腦上已經刪掉的附件（只限備份資料夾 files 裡），一次最多 200 個；done 回報處理完的路徑
+    var paths = [].concat(body.paths || []), done = [];
+    for (var q = 0; q < paths.length && q < 200; q++) {
+      var ps = safePath_(paths[q]);
+      if (ps[0] !== 'files' || ps.length < 3) continue;
+      var pf = folderFor_(ps, false), it3 = pf && pf.getFilesByName(ps[ps.length - 1]);
+      while (it3 && it3.hasNext()) { it3.next().setTrashed(true); n++; }
+      done.push(String(paths[q]));
+    }
+    return { ok: true, trashed: n, done: done };
+  }
+  if (a === 'drivePhoneTrim') { // 手機備份只留最近幾份（檔名有日期），其餘移到雲端硬碟垃圾桶（30 天內還能救回）
+    var ph = folderFor_(['手機備份', 'x'], false), all = [], cutN = Math.max(3, Number(body.keep) || 5);
+    if (ph) { var pi = ph.getFiles(); while (pi.hasNext()) { var pp = pi.next(); if (/手機備份-\d{4}-\d{2}-\d{2}\.json$/.test(pp.getName())) all.push(pp); } }
+    all.sort(function (x, y) { return x.getName() < y.getName() ? 1 : -1; });
+    all.slice(cutN).forEach(function (x) { x.setTrashed(true); });
+    return { ok: true, trashed: Math.max(0, all.length - cutN) };
   }
   throw new Error('不認得的動作');
 }
@@ -564,4 +595,4 @@ function ocServe_(slot, raw) {
   }
   return HtmlService.createHtmlOutput(html).setTitle(title).addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
-// ===== 繪師委託帳本同步腳本 v13 到這裡結束（貼上後最後一行要是這一行） =====
+// ===== 繪師委託帳本同步腳本 v17 到這裡結束（貼上後最後一行要是這一行） =====
