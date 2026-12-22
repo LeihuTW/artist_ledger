@@ -13,8 +13,8 @@
 
 | 版本 | 下载 | 说明 |
 |---|---|---|
-| Windows 安装版 | [ArtistLedger-Setup-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.8.9.exe) | 一般使用者选这个 |
-| Windows 免安装版 | [ArtistLedger-Portable-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.8.9.exe) | 解压缩到文件夹就能用，可放U盘 |
+| Windows 安装版 | [ArtistLedger-Setup-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.9/ArtistLedger-Setup-1.8.9.exe) | 一般使用者选这个 |
+| Windows 免安装版 | [ArtistLedger-Portable-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.9/ArtistLedger-Portable-1.8.9.exe) | 解压缩到文件夹就能用，可放U盘 |
 | 网页版本 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | 用手机浏览器打开，加到主画面 |
 
 文件检查码在 [`downloads/SHA256.txt`](downloads/SHA256.txt)。旧版本可在 [Releases](https://github.com/LeihuTW/artist_ledger/releases) 找到。

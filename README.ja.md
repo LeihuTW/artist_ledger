@@ -15,8 +15,8 @@
 
 | 種類 | ダウンロード | 説明 |
 |---|---|---|
-| Windows インストーラー版 | [ArtistLedger-Setup-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Setup-1.8.9.exe) | 通常はこちら |
-| Windows ポータブル版 | [ArtistLedger-Portable-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/raw/main/downloads/ArtistLedger-Portable-1.8.9.exe) | フォルダに展開するだけで使え、USB メモリにも入れられます |
+| Windows インストーラー版 | [ArtistLedger-Setup-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.9/ArtistLedger-Setup-1.8.9.exe) | 通常はこちら |
+| Windows ポータブル版 | [ArtistLedger-Portable-1.8.9.exe](https://github.com/LeihuTW/artist_ledger/releases/download/v1.8.9/ArtistLedger-Portable-1.8.9.exe) | フォルダに展開するだけで使え、USB メモリにも入れられます |
 | ウェブ版 | **[https://leihutw.github.io/artist_ledger/](https://leihutw.github.io/artist_ledger/)** | スマホのブラウザで開き、ホーム画面に追加 |
 
 ファイルのチェックサムは [`downloads/SHA256.txt`](downloads/SHA256.txt) にあります。旧バージョンは [Releases](https://github.com/LeihuTW/artist_ledger/releases) にあります。
